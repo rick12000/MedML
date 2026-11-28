@@ -65,7 +65,7 @@ ERROR_CAP_SIZE = 2.2
 BAR_HEIGHT = 0.62
 AXIS_LABEL_SIZE = 8.0
 TICK_LABEL_SIZE = 7.5
-CAPTION_FONT_SIZE = 7.5
+METRIC_TABLE_FONT_SIZE = 7.5
 PANEL_LABEL_SIZE = 9.0
 LEGEND_FONT_SIZE = 7.5
 DIAGNOSTIC_LABEL_SIZE = 10.5
@@ -945,17 +945,17 @@ def draw_metric_table(axis: Axes, headers: Sequence[str], rows: Sequence[Evaluat
     axis.axis("off")
     header_y = EVALUATION_ROW_INCHES / 2
     axis.text(0.0, header_y, "Estimator", ha="left", va="center",
-              fontsize=CAPTION_FONT_SIZE, fontweight="bold", color=MUTED_TABLE_INK)
+              fontsize=METRIC_TABLE_FONT_SIZE, fontweight="bold", color=MUTED_TABLE_INK)
     for center, header in zip(EVALUATION_VALUE_CENTERS_INCHES, headers, strict=True):
         axis.text(center, header_y, header, ha="center", va="center",
-                  fontsize=CAPTION_FONT_SIZE, fontweight="bold", color=MUTED_TABLE_INK)
+                  fontsize=METRIC_TABLE_FONT_SIZE, fontweight="bold", color=MUTED_TABLE_INK)
     axis.plot([0.0, width], [EVALUATION_ROW_INCHES] * 2,
               color=INK, linewidth=0.6, solid_capstyle="butt")
     for index, row in enumerate(rows):
         middle = EVALUATION_ROW_INCHES * (index + 1.5)
-        axis.text(0.0, middle, row.label, ha="left", va="center", fontsize=CAPTION_FONT_SIZE, color=INK)
+        axis.text(0.0, middle, row.label, ha="left", va="center", fontsize=METRIC_TABLE_FONT_SIZE, color=INK)
         for center, value in zip(EVALUATION_VALUE_CENTERS_INCHES, row.values, strict=True):
-            axis.text(center, middle, value, ha="center", va="center", fontsize=CAPTION_FONT_SIZE, color=INK)
+            axis.text(center, middle, value, ha="center", va="center", fontsize=METRIC_TABLE_FONT_SIZE, color=INK)
     bottom = height - 0.01
     axis.plot([0.0, width], [bottom, bottom],
               color=INK, linewidth=0.6, solid_capstyle="butt")

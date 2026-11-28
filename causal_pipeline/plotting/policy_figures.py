@@ -34,11 +34,6 @@ LEVEL_SPACING_INCHES = 1.25
 LEAF_SPACING_INCHES = 1.55
 EDGE_LINE_WIDTH = 0.9
 BOX_LINE_WIDTH = 0.9
-FOOTNOTE = (
-    "Δ = held-out mean doubly robust pseudo-outcome (treatment vs control) in the node on the "
-    "test split only; sign-adjusted; positive favours treatment. These scores are not bounded "
-    "by the raw outcome scale. Tree structure and decisions come from the estimation sample."
-)
 
 class DrawnNode(ArbitraryTypesModel):
     key: str
@@ -453,8 +448,7 @@ def render_policy_tree(nodes: list[DrawnNode], title: str) -> plt.Figure:
         draw_node(ax=ax, node=node)
 
     figure.suptitle(title, fontsize=9.5, color=INK, y=0.985)
-    figure.text(0.5, 0.012, FOOTNOTE, ha="center", va="bottom", fontsize=6.2, color=REFERENCE_COLOR, wrap=True)
-    figure.tight_layout(rect=(0.0, 0.05, 1.0, 0.95))
+    figure.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
     return figure
 
 

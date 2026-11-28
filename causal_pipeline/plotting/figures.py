@@ -54,8 +54,6 @@ PANEL_HEIGHT = 2.65
 EFFECT_FIGURE_WIDTH = 6.10
 FOREST_ROW_INCHES = 0.34
 FOREST_PANEL_PAD = 0.85
-CAPTION_LINE_INCHES = 0.16
-CAPTION_GAP_INCHES = 0.20
 AXIS_PAD_FRACTION = 0.08
 LINE_WIDTH = 1.05
 REFERENCE_LINEWIDTH = 0.7
@@ -79,8 +77,6 @@ P_VALUE_TABLE_FLOOR = 0.01
 STATISTIC_SCIENTIFIC_FLOOR = 0.001
 STATISTIC_SCIENTIFIC_CEILING = 1000.0
 PANEL_LETTERS = "abcdefghijklmnopqrstuvwxyz"
-INTERVAL_CAPTION = "Horizontal lines are confidence intervals. The vertical line marks no effect."
-POINT_CAPTION = "Bars are means of conditional treatment effects. The vertical line marks no effect."
 PUBLICATION_RC = {
     "font.family": "sans-serif",
     "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
@@ -442,7 +438,7 @@ def compose_interval_estimates(
         estimate_column=estimate_column,
         extra_columns=(lower_column, upper_column),
     )
-    figure, axes, bottom = effect_figure(groups=groups, caption_lines=1)
+    figure, axes = effect_figure(groups=groups)
     for panel_index, (contrast, group) in enumerate(groups):
         axis = axes[panel_index]
         draw_interval_panel(
@@ -458,8 +454,7 @@ def compose_interval_estimates(
         )
         if len(groups) > 1:
             mark_panel(axis, panel_letter(panel_index))
-    finish_figure(figure, bottom)
-    attach_figure_caption(figure, axes[-1], INTERVAL_CAPTION, bottom)
+    figure.tight_layout()
     return figure
 
 
@@ -477,7 +472,7 @@ def compose_point_estimates(
         estimate_column=estimate_column,
         extra_columns=(),
     )
-    figure, axes, bottom = effect_figure(groups=groups, caption_lines=1)
+    figure, axes = effect_figure(groups=groups)
     for panel_index, (contrast, group) in enumerate(groups):
         axis = axes[panel_index]
         draw_point_panel(
@@ -491,8 +486,7 @@ def compose_point_estimates(
         )
         if len(groups) > 1:
             mark_panel(axis, panel_letter(panel_index))
-    finish_figure(figure, bottom)
-    attach_figure_caption(figure, axes[-1], POINT_CAPTION, bottom)
+    figure.tight_layout()
     return figure
 
 
@@ -567,14 +561,9 @@ def order_estimators(
     )
 
 
-def effect_figure(
-    groups: list[tuple[str, pd.DataFrame]],
-    caption_lines: int,
-) -> tuple[Figure, list[Axes], float]:
+def effect_figure(groups: list[tuple[str, pd.DataFrame]]) -> tuple[Figure, list[Axes]]:
     heights = [max(PANEL_HEIGHT, FOREST_ROW_INCHES * len(group) + FOREST_PANEL_PAD) for _, group in groups]
-    caption_inches = CAPTION_LINE_INCHES * caption_lines + CAPTION_GAP_INCHES
-    figure_height = float(sum(heights) + caption_inches)
-    bottom = caption_inches / figure_height
+    figure_height = float(sum(heights))
     figure, axes = plt.subplots(
         nrows=len(groups),
         ncols=1,
@@ -582,7 +571,7 @@ def effect_figure(
         squeeze=False,
         gridspec_kw={"height_ratios": heights},
     )
-    return figure, [axes[index, 0] for index in range(len(groups))], bottom
+    return figure, [axes[index, 0] for index in range(len(groups))]
 
 
 def draw_interval_panel(
@@ -1072,41 +1061,3 @@ def panel_letter(index: int) -> str:
     return str(index + 1)
 
 
-def finish_figure(figure: Figure, bottom: float) -> None:
-    figure.tight_layout(rect=(0.0, bottom, 1.0, 1.0))
-
-
-def attach_figure_caption(figure: Figure, axis: Axes, caption: str, bottom: float) -> None:
-    position = axis.get_position()
-    figure.text(
-        position.x0,
-        max(bottom - 0.015, 0.005),
-        caption,
-        ha="left",
-        va="top",
-        fontsize=CAPTION_FONT_SIZE,
-        color=INK,
-        transform=figure.transFigure,
-    )
-
-
-def attach_panel_captions(
-    figure: Figure,
-    axes: Sequence[Axes],
-    captions: Sequence[str],
-    bottom: float,
-) -> None:
-    caption_y = max(bottom - 0.008, 0.004)
-    for axis, caption in zip(axes, captions, strict=True):
-        position = axis.get_position()
-        figure.text(
-            position.x0,
-            caption_y,
-            caption,
-            ha="left",
-            va="top",
-            fontsize=CAPTION_FONT_SIZE,
-            color=INK,
-            linespacing=1.35,
-            transform=figure.transFigure,
-        )

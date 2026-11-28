@@ -63,7 +63,6 @@ def test_interval_figure_shows_confidence_intervals_and_no_effect_line(test_outp
         assert len(axis.containers) == 2
         assert all(isinstance(container, ErrorbarContainer) for container in axis.containers)
         assert {tick.get_text() for tick in axis.get_yticklabels()} == {"IPW", "AIPW"}
-    assert any("no effect" in text.get_text() for text in figure.texts)
     plt.close(figure)
 
     destination = artifact_path(test_output_dir, "summary", "ate_intervals.png")

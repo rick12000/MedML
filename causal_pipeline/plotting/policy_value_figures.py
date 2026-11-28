@@ -25,7 +25,6 @@ from causal_pipeline.plotting.figures import (
     write_text,
 )
 from causal_pipeline.core.config import ArbitraryTypesModel
-from causal_pipeline.policies.policy import BOOTSTRAP_CI_LOWER_PERCENTILE, BOOTSTRAP_CI_UPPER_PERCENTILE
 from causal_pipeline.policies.policy_value import ALWAYS_TREAT, NEVER_TREAT, OBSERVED
 from causal_pipeline.core.utils import figure_file, save_figure
 
@@ -49,13 +48,6 @@ NEVER_LABEL = "Treat no one"
 OBSERVED_LABEL = "Observed"
 POLICY_HEADER = "Policy"
 TABLE_TITLE_TEMPLATE = "Held-out policy value (n = {sample_size})"
-FOOTNOTE_TEMPLATE = (
-    "Each cell is the mean held-out benefit of the row policy minus the column rule. "
-    "Positive values favour the row policy.",
-    "Brackets: {confidence:g}% paired bootstrap interval over held-out patients. "
-    "Shaded: the interval excludes zero (blue favours the row policy, rose favours the column rule).",
-    "Treat no one is the zero-benefit reference. Observed is the treatment each patient received.",
-)
 
 POSITIVE_FILL = "#E3EEF8"
 NEGATIVE_FILL = "#F6E1DD"
@@ -72,8 +64,6 @@ ROW_INCHES = 0.46
 CELL_PAD_INCHES = 0.24
 COLUMN_GROUP_GAP_INCHES = 0.16
 LABEL_GAP_INCHES = 0.18
-FOOTNOTE_LINE_INCHES = 0.17
-FOOTNOTE_GAP_INCHES = 0.12
 LINE_OFFSET_INCHES = 0.10
 CELL_INSET_INCHES = 0.03
 
@@ -82,7 +72,6 @@ PARENT_FONT_SIZE = 7.8
 HEADER_FONT_SIZE = 7.4
 TEXT_FONT_SIZE = 7.8
 DETAIL_FONT_SIZE = 6.6
-FOOTNOTE_FONT_SIZE = 6.6
 
 
 class ValueCell(ArbitraryTypesModel):
@@ -104,7 +93,6 @@ class ValueColumn(ArbitraryTypesModel):
 
 class ValueTable(ArbitraryTypesModel):
     title: str
-    footnotes: tuple[str, ...]
     columns: tuple[ValueColumn, ...]
     rows: tuple[ValueRow, ...]
     decimals: int
@@ -144,10 +132,8 @@ def build_value_table(table: pd.DataFrame) -> ValueTable | None:
     rows = tuple(build_row(record, comparisons) for _, record in learned.iterrows())
     estimates = np.array([cell.estimate for row in rows for cell in row.cells], dtype=float)
     decimals = 3 if float(np.max(np.abs(estimates))) < 1.0 else 2
-    confidence = BOOTSTRAP_CI_UPPER_PERCENTILE - BOOTSTRAP_CI_LOWER_PERCENTILE
     return ValueTable(
         title=TABLE_TITLE_TEMPLATE.format(sample_size=int(table["n_test"].iloc[0])),
-        footnotes=tuple(line.format(confidence=confidence) for line in FOOTNOTE_TEMPLATE),
         columns=columns,
         rows=rows,
         decimals=decimals,
@@ -235,23 +221,19 @@ def build_layout(model: ValueTable) -> ValueLayout:
         group_needed = text_width(group_title, PARENT_FONT_SIZE, "bold") + CELL_PAD_INCHES
         column_widths[-1] += max(0.0, group_needed - sum(column_widths))
         widths.update(zip(indices, column_widths, strict=True))
-    table_width = label_right + sum(widths.values()) + COLUMN_GROUP_GAP_INCHES * (len(groups) - 1)
-    footnote_width = widest(model.footnotes, FOOTNOTE_FONT_SIZE) + 2 * MARGIN_INCHES
-    stretch = max(0.0, footnote_width - (table_width + MARGIN_INCHES)) / len(model.columns)
-
     cursor = label_right
     column_spans: list[tuple[float, float]] = []
     group_spans: list[tuple[str, float, float]] = []
     for group_title, indices in groups:
         group_left = cursor
         for index in indices:
-            column_spans.append((cursor, cursor + widths[index] + stretch))
-            cursor += widths[index] + stretch
+            column_spans.append((cursor, cursor + widths[index]))
+            cursor += widths[index]
         group_spans.append((group_title, group_left, cursor))
         cursor += COLUMN_GROUP_GAP_INCHES
     width = cursor - COLUMN_GROUP_GAP_INCHES + MARGIN_INCHES
     return ValueLayout(
-        width=max(width, footnote_width),
+        width=width,
         label_left=label_left,
         columns=tuple(column_spans),
         groups=tuple(group_spans),
@@ -283,8 +265,7 @@ def compose_value_table(model: ValueTable) -> Figure:
     header_top = MARGIN_INCHES + TITLE_INCHES + HEADER_GAP_INCHES
     body_top = header_top + PARENT_INCHES + SUB_INCHES + BODY_TOP_PAD_INCHES
     body_bottom = body_top + ROW_INCHES * len(model.rows)
-    footnote_top = body_bottom + FOOTNOTE_GAP_INCHES
-    height = footnote_top + FOOTNOTE_LINE_INCHES * len(model.footnotes) + MARGIN_INCHES
+    height = body_bottom + MARGIN_INCHES
 
     figure = plt.figure(figsize=(layout.width, height))
     canvas = figure.add_axes((0.0, 0.0, 1.0, 1.0))
@@ -296,16 +277,6 @@ def compose_value_table(model: ValueTable) -> Figure:
     draw_header(canvas, model, layout, header_top, body_top)
     draw_body(canvas, model, layout, body_top)
     draw_line(canvas, layout.label_left, layout.width - MARGIN_INCHES, body_bottom, INK, 0.7)
-    for line_index, footnote in enumerate(model.footnotes):
-        write_text(
-            canvas,
-            layout.label_left,
-            footnote_top + FOOTNOTE_LINE_INCHES * (line_index + 0.5),
-            footnote,
-            ha="left",
-            size=FOOTNOTE_FONT_SIZE,
-            color=MUTED_INK,
-        )
     figure.subplots_adjust(left=0, right=1, bottom=0, top=1)
     return figure
 

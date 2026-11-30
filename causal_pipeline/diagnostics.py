@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.patches import FancyBboxPatch
 from matplotlib.ticker import MaxNLocator
 from causallib.utils.stat_utils import calc_weighted_standardized_mean_differences
 from pydantic import BaseModel, ConfigDict
@@ -46,9 +47,7 @@ from causal_pipeline.plotting.figures import (
     INK,
     add_inch_axes,
     diagnostic_color,
-    mark_panel,
-    panel_letter,
-    place_bottom_strip_legend,
+    mark_diagnostic_panel,
     place_legend_under_axis,
     publication_style,
     style_diagnostic_axis,
@@ -67,18 +66,21 @@ PROPENSITY_AXIS_MIN = 0.0
 PROPENSITY_AXIS_MAX = 1.0
 PROPENSITY_TICKS = (0.0, 0.25, 0.5, 0.75, 1.0)
 PROPENSITY_TICK_LABELS = ("0", "0.25", "0.5", "0.75", "1")
-OVERLAP_TITLE = "Propensity overlap"
+OVERLAP_TITLE = "Propensity Overlap"
 DIAGNOSTICS_DIRNAME = "diagnostics"
 PROPENSITY_OVERLAP_STEM = "propensity_overlap"
 PROPENSITY_BALANCE_STEM = "propensity_balance"
 DIAGNOSTIC_PAIR_FIGURE_NAME = figure_file(PROPENSITY_BALANCE_STEM)
 PAIR_TOP_INCHES = 0.42
-SAMPLE_SIZE_FONT_SIZE = 8.5
-SAMPLE_SIZE_LINE_INCHES = 0.20
-XLABEL_NOTE_GAP_INCHES = 0.50
-NOTE_LEGEND_GAP_INCHES = 0.08
-LEGEND_STRIP_INCHES = 0.34
-OVERLAP_NOTE_WIDTH_INCHES = 4.3
+SAMPLE_SIZE_FONT_SIZE = 17.0
+ARM_SAMPLE_BOX_PAD_INCHES = 0.14
+ARM_SAMPLE_BOX_LINE_INCHES = 0.24
+ARM_SAMPLE_BOX_GAP_INCHES = 0.30
+ARM_SAMPLE_BOX_EDGE = "#C5CED6"
+ARM_SAMPLE_BOX_FACE = "#F8F9FA"
+XLABEL_NOTE_GAP_INCHES = 0.55
+NOTE_LEGEND_GAP_INCHES = 0.12
+LEGEND_STRIP_INCHES = 0.72
 PAIR_OVERLAP_WIDTH_INCHES = 3.55
 PAIR_BALANCE_WIDTH_INCHES = 3.75
 PAIR_COLUMN_GAP_INCHES = 0.40
@@ -442,58 +444,96 @@ def format_effective_sample_size(value: float) -> str:
 
 def arm_sample_label(sample: ArmSampleSize) -> str:
     ess = format_effective_sample_size(sample.effective_sample_size)
-    return f"{sample.label}: n = {sample.count}, ESS = {ess}"
+    return f"{sample.label}: SS = {sample.count}, ESS = {ess}"
 
 
 def format_arm_sample_sizes(samples: Sequence[ArmSampleSize]) -> str:
     return "; ".join(arm_sample_label(sample) for sample in samples)
 
 
-def sample_size_note(samples: Sequence[ArmSampleSize], width_inches: float) -> str:
-    """One line of arm labels when they fit under the panel, otherwise one arm per line."""
-    lines: list[str] = []
-    current = ""
-    for sample in samples:
-        part = arm_sample_label(sample)
-        candidate = part if current == "" else f"{current}    {part}"
-        if current and text_width(candidate, SAMPLE_SIZE_FONT_SIZE) > width_inches:
-            lines.append(current)
-            current = part
-        else:
-            current = candidate
-    if current:
-        lines.append(current)
-    return "\n".join(lines)
+def treatment_sample_heading(label: str) -> str:
+    return f"Treatment {label}"
 
 
-def sample_note_inches(note: str) -> float:
-    line_count = note.count("\n") + 1 if note else 0
-    return SAMPLE_SIZE_LINE_INCHES * line_count
+def arm_sample_box_lines(sample: ArmSampleSize) -> list[str]:
+    ess = format_effective_sample_size(sample.effective_sample_size)
+    return [
+        treatment_sample_heading(sample.label),
+        f"SS = {sample.count}",
+        f"ESS = {ess}",
+    ]
 
 
-def overlap_legend_inches(note: str) -> float:
-    """Strip below an x-axis label: the sample-size line, then the legend."""
-    return sample_note_inches(note) + NOTE_LEGEND_GAP_INCHES + LEGEND_STRIP_INCHES
+def arm_sample_box_width(sample: ArmSampleSize) -> float:
+    lines = arm_sample_box_lines(sample)
+    return max(text_width(line, SAMPLE_SIZE_FONT_SIZE) for line in lines) + 2.0 * ARM_SAMPLE_BOX_PAD_INCHES
 
 
-def joint_bottom_inches(note: str) -> float:
-    """Same strip, plus room for the x-axis label that hangs below the joint-panel spine."""
-    return XLABEL_NOTE_GAP_INCHES + overlap_legend_inches(note)
+def arm_sample_boxes_inches(arm_count: int) -> float:
+    if arm_count < 1:
+        return 0.0
+    return 2.0 * ARM_SAMPLE_BOX_PAD_INCHES + ARM_SAMPLE_BOX_LINE_INCHES * 3.0
 
 
-def place_sample_size_note(figure: Figure, anchor: Axes, note: str, top_fraction: float) -> None:
+def overlap_bottom_inches(arm_count: int) -> float:
+    """Room below the x-axis for the legend and the arm sample-size boxes."""
+    return XLABEL_NOTE_GAP_INCHES + LEGEND_STRIP_INCHES + NOTE_LEGEND_GAP_INCHES + arm_sample_boxes_inches(arm_count)
+
+
+def joint_bottom_inches(arm_count: int) -> float:
+    return overlap_bottom_inches(arm_count)
+
+
+def place_arm_sample_size_boxes(
+    figure: Figure,
+    anchor: Axes,
+    samples: Sequence[ArmSampleSize],
+    top_offset_inches: float,
+) -> None:
+    """One centred box per treatment arm, below the legend strip."""
+    if not samples:
+        return
+    figure_height = float(figure.get_size_inches()[1])
     position = anchor.get_position()
-    figure.text(
-        (position.x0 + position.x1) / 2,
-        top_fraction,
-        note,
-        ha="center",
-        va="top",
-        fontsize=SAMPLE_SIZE_FONT_SIZE,
-        color=INK,
-        linespacing=1.3,
-        transform=figure.transFigure,
-    )
+    column_center = (position.x0 + position.x1) / 2.0
+    box_heights = arm_sample_boxes_inches(1)
+    box_top = position.y0 - top_offset_inches / figure_height
+    box_bottom = box_top - box_heights / figure_height
+    widths = [arm_sample_box_width(sample) for sample in samples]
+    total_width = sum(widths) + ARM_SAMPLE_BOX_GAP_INCHES * max(len(samples) - 1, 0)
+    left = column_center - (total_width / figure.get_size_inches()[0]) / 2.0
+    figure_width = float(figure.get_size_inches()[0])
+    cursor = left
+    for sample, width in zip(samples, widths, strict=True):
+        box_fraction = width / figure_width
+        patch = FancyBboxPatch(
+            (cursor, box_bottom),
+            box_fraction,
+            box_heights / figure_height,
+            boxstyle="round,pad=0.0,rounding_size=0.02",
+            linewidth=0.9,
+            edgecolor=ARM_SAMPLE_BOX_EDGE,
+            facecolor=ARM_SAMPLE_BOX_FACE,
+            transform=figure.transFigure,
+            clip_on=False,
+        )
+        figure.add_artist(patch)
+        centre_x = cursor + box_fraction / 2.0
+        line_top = box_top - ARM_SAMPLE_BOX_PAD_INCHES / figure_height
+        for index, line in enumerate(arm_sample_box_lines(sample)):
+            y = line_top - (index + 0.5) * ARM_SAMPLE_BOX_LINE_INCHES / figure_height
+            figure.text(
+                centre_x,
+                y,
+                line,
+                ha="center",
+                va="center",
+                fontsize=SAMPLE_SIZE_FONT_SIZE,
+                fontweight="bold" if index == 0 else "normal",
+                color=INK,
+                transform=figure.transFigure,
+            )
+        cursor += box_fraction + ARM_SAMPLE_BOX_GAP_INCHES / figure_width
 
 
 def plot_overlap(
@@ -560,16 +600,13 @@ def compose_propensity_overlap(
     control_value: JsonValue,
 ) -> Figure:
     panel_count = overlap_panel_count(treatment_mode=treatment_mode, treatment_values=treatment_values)
-    note = sample_size_note(
-        arm_effective_sample_sizes(
-            treatment=treatment,
-            probabilities=probabilities,
-            treatment_mode=treatment_mode,
-            treatment_values=treatment_values,
-        ),
-        width_inches=OVERLAP_NOTE_WIDTH_INCHES,
+    samples = arm_effective_sample_sizes(
+        treatment=treatment,
+        probabilities=probabilities,
+        treatment_mode=treatment_mode,
+        treatment_values=treatment_values,
     )
-    bottom_inches = overlap_legend_inches(note)
+    bottom_inches = overlap_bottom_inches(len(treatment_values))
     figure_height = OVERLAP_PANEL_HEIGHT * panel_count + bottom_inches
     figure, grid = plt.subplots(
         nrows=panel_count,
@@ -586,22 +623,22 @@ def compose_propensity_overlap(
         treatment_values=treatment_values,
         control_value=control_value,
     )
+    figure.tight_layout(rect=(0.0, bottom_inches / figure_height, 1.0, 1.0))
     if panel_count > 1:
         for index, axis in enumerate(axes):
-            mark_panel(axis, panel_letter(index), x=-0.06, y=1.06, fontsize=DIAGNOSTIC_TITLE_SIZE)
-    figure.tight_layout(rect=(0.0, bottom_inches / figure_height, 1.0, 1.0))
-    place_sample_size_note(
-        figure=figure,
-        anchor=axes[-1],
-        note=note,
-        top_fraction=bottom_inches / figure_height,
-    )
-    place_bottom_strip_legend(
+            mark_diagnostic_panel(axis, index)
+    place_legend_under_axis(
         figure=figure,
         anchor=axes[-1],
         handles_axis=handle_axis,
         ncol=len(treatment_values),
-        fontsize=DIAGNOSTIC_LEGEND_SIZE,
+        clearance_inches=XLABEL_NOTE_GAP_INCHES,
+    )
+    place_arm_sample_size_boxes(
+        figure=figure,
+        anchor=axes[-1],
+        samples=samples,
+        top_offset_inches=XLABEL_NOTE_GAP_INCHES + LEGEND_STRIP_INCHES + NOTE_LEGEND_GAP_INCHES,
     )
     return figure
 
@@ -626,16 +663,13 @@ def compose_diagnostic_pair(
         balance_heights = [matched_height]
     left_stack = column_stack_height(overlap_heights)
     right_stack = column_stack_height(balance_heights)
-    note = sample_size_note(
-        arm_effective_sample_sizes(
-            treatment=treatment,
-            probabilities=probabilities,
-            treatment_mode=treatment_mode,
-            treatment_values=treatment_values,
-        ),
-        width_inches=PAIR_OVERLAP_WIDTH_INCHES,
+    samples = arm_effective_sample_sizes(
+        treatment=treatment,
+        probabilities=probabilities,
+        treatment_mode=treatment_mode,
+        treatment_values=treatment_values,
     )
-    bottom_inches = joint_bottom_inches(note)
+    bottom_inches = joint_bottom_inches(len(treatment_values))
     figure_height = PAIR_TOP_INCHES + max(left_stack, right_stack) + bottom_inches
     name_width = widest(
         (str(name) for _, frame in panels for name in frame["covariate"].tolist()),
@@ -682,13 +716,7 @@ def compose_diagnostic_pair(
             contrast=contrast,
         )
     letter_panels([*overlap_axes, *balance_axes])
-    place_sample_size_note(
-        figure=figure,
-        anchor=overlap_axes[-1],
-        note=note,
-        top_fraction=overlap_axes[-1].get_position().y0 - XLABEL_NOTE_GAP_INCHES / figure_height,
-    )
-    legend_clearance = XLABEL_NOTE_GAP_INCHES + sample_note_inches(note) + NOTE_LEGEND_GAP_INCHES
+    legend_clearance = XLABEL_NOTE_GAP_INCHES
     place_legend_under_axis(
         figure=figure,
         anchor=overlap_axes[-1],
@@ -702,6 +730,12 @@ def compose_diagnostic_pair(
         handles_axis=balance_axes[0],
         ncol=2,
         clearance_inches=legend_clearance,
+    )
+    place_arm_sample_size_boxes(
+        figure=figure,
+        anchor=overlap_axes[-1],
+        samples=samples,
+        top_offset_inches=XLABEL_NOTE_GAP_INCHES + LEGEND_STRIP_INCHES + NOTE_LEGEND_GAP_INCHES,
     )
     return figure
 
@@ -740,7 +774,7 @@ def letter_panels(axes: Sequence[Axes]) -> None:
     if len(axes) < 2:
         return
     for index, axis in enumerate(axes):
-        mark_panel(axis, panel_letter(index), x=-0.06, y=1.06, fontsize=DIAGNOSTIC_TITLE_SIZE)
+        mark_diagnostic_panel(axis, index)
 
 
 def draw_overlap_panels(

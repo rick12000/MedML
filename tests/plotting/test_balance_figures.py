@@ -124,7 +124,7 @@ def test_multi_arm_balance_gets_one_titled_panel_per_contrast() -> None:
     try:
         assert len(figure.axes) == 2
         assert [axis.get_title() for axis in figure.axes] == ["1 vs 0", "2 vs 0"]
-        assert [[text.get_text() for text in axis.texts] for axis in figure.axes] == [["a"], ["b"]]
+        assert [[text.get_text() for text in axis.texts] for axis in figure.axes] == [["(a)"], ["(b)"]]
     finally:
         plt.close(figure)
 

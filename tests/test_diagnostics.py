@@ -120,10 +120,12 @@ def test_diagnostic_pair_puts_propensity_left_of_balance() -> None:
         assert [tick.get_text() for tick in balance_axes[0].get_yticklabels()] == ["bmi", "sex", "age"]
         legend_text = sorted(text.get_text() for legend in figure.legends for text in legend.get_texts())
         assert legend_text == ["0", "1", "Unadjusted", "Weighted"]
-        assert [text.get_text() for axis in figure.axes for text in axis.texts] == ["a", "b"]
+        assert [text.get_text() for axis in figure.axes for text in axis.texts] == ["(a)", "(b)"]
         note = " ".join(text.get_text() for text in figure.texts)
-        assert "0: n = 3, ESS = " in note
-        assert "1: n = 3, ESS = " in note
+        assert "Treatment 0" in note
+        assert "Treatment 1" in note
+        assert "SS = 3" in note
+        assert "ESS =" in note
     finally:
         plt.close(figure)
 

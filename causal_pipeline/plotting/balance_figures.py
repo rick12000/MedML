@@ -29,8 +29,7 @@ from causal_pipeline.plotting.figures import (
     configure_effect_axis,
     diagnostic_color,
     display_contrast,
-    mark_panel,
-    panel_letter,
+    mark_diagnostic_panel,
     place_bottom_strip_legend,
     publication_style,
     row_positions,
@@ -54,14 +53,14 @@ WEIGHTED_EDGE_WIDTH = 0.6
 LOVE_MARKER_AREA = 38.0
 THRESHOLD = 0.1
 THRESHOLD_LINESTYLE = (0, (1.1, 1.6))
-LOVE_ROW_INCHES = 0.30
-LOVE_PANEL_PAD_INCHES = 0.95
-LOVE_MIN_PANEL_INCHES = 2.15
-LEGEND_HEIGHT_INCHES = 0.42
+LOVE_ROW_INCHES = 0.54
+LOVE_PANEL_PAD_INCHES = 1.35
+LOVE_MIN_PANEL_INCHES = 2.75
+LEGEND_HEIGHT_INCHES = 0.78
 LABEL_FONT_SIZE = DIAGNOSTIC_LABEL_SIZE
 LEGEND_FONT_SIZE = DIAGNOSTIC_LEGEND_SIZE
 X_LABEL = "Standardized Mean Difference"
-BALANCE_TITLE = "Covariate balance"
+BALANCE_TITLE = "Covariate Balance"
 
 
 def plot_covariate_balance(
@@ -98,9 +97,10 @@ def compose_covariate_balance(
     for index, ((contrast, frame), axis) in enumerate(zip(panels, axes, strict=True)):
         is_last = index == len(panels) - 1
         draw_balance_panel(axis=axis, frame=frame, xlabel=X_LABEL if is_last else "", contrast=contrast)
-        if len(panels) > 1:
-            mark_panel(axis, panel_letter(index), x=-0.06, y=1.06, fontsize=DIAGNOSTIC_TITLE_SIZE)
     figure.tight_layout(rect=(0.0, LEGEND_HEIGHT_INCHES / figure_height, 1.0, 1.0))
+    if len(panels) > 1:
+        for index, axis in enumerate(axes):
+            mark_diagnostic_panel(axis, index)
     place_legend_below(figure, axes[-1], axes[0])
     return figure
 

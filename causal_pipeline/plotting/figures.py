@@ -68,10 +68,11 @@ TICK_LABEL_SIZE = 7.5
 METRIC_TABLE_FONT_SIZE = 7.5
 PANEL_LABEL_SIZE = 9.0
 LEGEND_FONT_SIZE = 7.5
-DIAGNOSTIC_LABEL_SIZE = 10.5
-DIAGNOSTIC_TICK_SIZE = 9.0
-DIAGNOSTIC_TITLE_SIZE = 11.0
-DIAGNOSTIC_LEGEND_SIZE = 9.5
+DIAGNOSTIC_LABEL_SIZE = 21.0
+DIAGNOSTIC_TICK_SIZE = 18.0
+DIAGNOSTIC_TITLE_SIZE = 27.5
+DIAGNOSTIC_LEGEND_SIZE = 19.0
+DIAGNOSTIC_PANEL_LETTER_X_INCHES = 0.42
 P_VALUE_FLOOR = 0.001
 P_VALUE_TABLE_FLOOR = 0.01
 STATISTIC_SCIENTIFIC_FLOOR = 0.001
@@ -287,6 +288,30 @@ def mark_panel(
         color=INK,
         ha="left",
         va="bottom",
+        clip_on=False,
+    )
+
+
+def panel_width_inches(axis: Axes) -> float:
+    figure = axis.figure
+    if figure is None:
+        return 1.0
+    return axis.get_position().width * float(figure.get_size_inches()[0])
+
+
+def mark_diagnostic_panel(axis: Axes, index: int) -> None:
+    """Panel letter in the left margin, centred on the plot and outside the data region."""
+    width = panel_width_inches(axis)
+    axis.text(
+        -DIAGNOSTIC_PANEL_LETTER_X_INCHES / width,
+        0.5,
+        f"({panel_letter(index)})",
+        transform=axis.transAxes,
+        ha="right",
+        va="center",
+        fontsize=DIAGNOSTIC_TITLE_SIZE,
+        fontweight="bold",
+        color=INK,
         clip_on=False,
     )
 

@@ -26,6 +26,8 @@ from econml.dml import CausalForestDML
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from causalml.propensity import compute_r_residuals
 from sklearn.model_selection import cross_val_predict
+from sklearn.preprocessing import StandardScaler
+from sklearn.utils.validation import assert_all_finite, check_array
 
 from causal_pipeline.core.config import (
     ArbitraryTypesModel,
@@ -606,6 +608,7 @@ class DragonNetAdapter(BaseCATEEstimator):
         self.data = data
         self.model = None
         self.scaler = None
+        self.outcome_scaler = None
         self.contrast_names = contrast_columns(
             data.control_value,
             data.treatment_values,
@@ -613,30 +616,53 @@ class DragonNetAdapter(BaseCATEEstimator):
 
     def fit(self, data: CausalDataset) -> DragonNetAdapter:
         warn_rowwise_internal_split(data, "DragonNet")
-        from causalml.inference.jax import DragonNet
+        from causal_pipeline.estimation.dragonnet import DragonNet
 
-        self.model = DragonNet()
-        self.scaler, features = fit_transform_covariates(data.X_adjustment)
+        self.model = None
+        self.scaler = None
+        self.outcome_scaler = None
+        assert_all_finite(data.X_adjustment, input_name="DragonNet covariates")
+        outcome = check_array(
+            data.outcome_series.to_numpy().reshape(-1, 1), dtype=float, input_name="DragonNet outcome",
+        )
+        continuous = data.outcome_type == OutcomeType.CONTINUOUS
+        outcome_scaler = StandardScaler(with_mean=continuous, with_std=continuous)
+        outcome = outcome_scaler.fit_transform(outcome).ravel()
+        scaler, features = fit_transform_covariates(data.X_adjustment)
         treatment = binary_library_treatment(data)
-        outcome = data.outcome_series.to_numpy()
-        self.model.fit(features, y=outcome, treatment=treatment)
+        model = DragonNet()
+        model.fit(features, y=outcome, treatment=treatment)
+        self.model, self.scaler, self.outcome_scaler = model, scaler, outcome_scaler
         return self
 
     def predict_effects(self, data: CausalDataset) -> pd.DataFrame:
-        if self.model is None or self.scaler is None:
+        heads = self.predict_outcomes(data)
+        effects = heads[:, 1] - heads[:, 0]
+        assert_all_finite(effects, input_name="DragonNet treatment effects")
+        return pd.DataFrame({self.contrast_names[0]: effects}, index=data.X_adjustment.index)
+
+    def predict_outcomes(self, data: CausalDataset) -> np.ndarray:
+        if self.model is None or self.scaler is None or self.outcome_scaler is None:
             raise RuntimeError("Estimator is not fitted.")
-        effects = self.model.predict_tau(transform_covariates(self.scaler, data.X_adjustment)).flatten()
-        return pd.DataFrame({self.contrast_names[0]: effects})
+        assert_all_finite(data.X_adjustment, input_name="DragonNet prediction covariates")
+        features = check_array(
+            transform_covariates(self.scaler, data.X_adjustment),
+            dtype=np.float32, input_name="DragonNet prediction covariates",
+        )
+        heads = check_array(self.model.predict(features), dtype=float, input_name="DragonNet predictions")
+        if heads.shape != (len(features), 4):
+            raise ValueError("DragonNet must return one row of (y0, y1, propensity, epsilon) per observation.")
+        outcomes = self.outcome_scaler.inverse_transform(heads[:, :2])
+        assert_all_finite(outcomes, input_name="DragonNet outcome predictions in original units")
+        return outcomes
 
     def estimate(self, data: CausalDataset) -> pd.DataFrame:
         return mean_cate_table(self.predict_effects(data))
 
     def factual_outcome(self, data: CausalDataset) -> np.ndarray | None:
-        if self.model is None or self.scaler is None:
+        if self.model is None:
             return None
-        heads = np.asarray(self.model.predict(transform_covariates(self.scaler, data.X_adjustment)))
-        if heads.ndim != 2 or heads.shape[1] < 2:
-            return None
+        heads = self.predict_outcomes(data)
         treated = binary_library_treatment(data) == 1
         return np.where(treated, heads[:, 1], heads[:, 0])
 

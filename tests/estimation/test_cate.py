@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import logging
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from causal_pipeline.estimation.cate import create_cate_estimator, mean_cate_table, warn_rowwise_internal_split
+from causal_pipeline.estimation.cate import (
+    DragonNetAdapter,
+    create_cate_estimator,
+    mean_cate_table,
+    warn_rowwise_internal_split,
+)
 from causal_pipeline.core.config import (
     CATEKind,
     CausalForestCATEEstimatorSpec,
     DataConfig,
+    DragonNetCATEEstimatorSpec,
     MetaCATEEstimatorSpec,
+    OutcomeType,
 )
 from causal_pipeline.nuisance.crossfit import cross_fit_predictions
 from causal_pipeline.core.data import CausalDataset
@@ -32,6 +40,56 @@ FAST_CATE_KINDS = [
     CATEKind.DR_LEARNER,
     CATEKind.CAUSAL_FOREST,
 ]
+
+
+@pytest.mark.parametrize(
+    "invalid_predictions",
+    [np.full((4, 4), np.nan), np.full((4, 4), np.inf), np.zeros((3, 4)), np.zeros((4, 2))],
+    ids=["nan", "inf", "wrong_rows", "wrong_heads"],
+)
+@pytest.mark.parametrize(
+    "outcome_type, outcomes",
+    [
+        (OutcomeType.CONTINUOUS, [10.0, 20.0, 30.0, 40.0]),
+        (OutcomeType.CONTINUOUS, [16.0, 16.0, 16.0, 16.0]),
+        (OutcomeType.BINARY, [0.0, 0.0, 1.0, 1.0]),
+    ],
+)
+def test_dragonnet_preserves_units_and_rejects_invalid_predictions(
+    continuous_data_config: DataConfig,
+    outcome_type: OutcomeType,
+    outcomes: list[float],
+    invalid_predictions: np.ndarray,
+) -> None:
+    pytest.importorskip("causalml.inference.jax")
+    config = continuous_data_config.model_copy(update={"outcome_type": outcome_type})
+    frame = pd.DataFrame(
+        {"x1": [1.0, 2.0, 3.0, 4.0], "t": [0, 1, 0, 1], "y": outcomes},
+        index=[8, 3, 6, 1],
+    )
+    dataset = CausalDataset(data=config, df=frame)
+    estimator = DragonNetAdapter(DragonNetCATEEstimatorSpec(kind=CATEKind.DRAGONNET), dataset)
+    with patch("causal_pipeline.estimation.dragonnet.DragonNet", autospec=True) as backend:
+        backend.return_value.predict.return_value = np.tile([0.0, 1.0, 0.5, 0.0], (4, 1))
+        estimator.fit(dataset)
+        continuous = outcome_type == OutcomeType.CONTINUOUS
+        center = float(np.mean(outcomes)) if continuous else 0.0
+        scale = (float(np.std(outcomes)) or 1.0) if continuous else 1.0
+        np.testing.assert_allclose(
+            backend.return_value.fit.call_args.kwargs["y"],
+            (np.asarray(outcomes) - center) / scale,
+        )
+        held_out = CausalDataset(data=config, df=frame.assign(y=0.0))
+        effects = estimator.predict_effects(held_out)
+        factual = estimator.factual_outcome(held_out)
+        assert effects.shape == (4, 1)
+        assert effects.index.equals(frame.index)
+        assert factual.shape == (4,)
+        np.testing.assert_allclose(effects.iloc[:, 0], scale)
+        np.testing.assert_allclose(factual, center + frame["t"].to_numpy() * scale)
+        backend.return_value.predict.return_value = invalid_predictions
+        with pytest.raises(ValueError, match="DragonNet"):
+            estimator.predict_effects(held_out)
 
 
 def test_grouped_neural_split_warns_and_continues(

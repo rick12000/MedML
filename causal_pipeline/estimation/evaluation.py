@@ -69,10 +69,33 @@ MINIMUM_SAMPLE = 2
 CONTROL_OUTCOME_SCORE = "__control_outcome_score"
 
 
+def _nonfinite_detail(values: np.ndarray) -> str:
+    """Describe non-finite entries: counts, nan/inf split, first indices, finite scale."""
+    bad = ~np.isfinite(values)
+    if not bad.any():
+        return "finite"
+    indices = np.flatnonzero(bad)
+    shown = ", ".join(str(int(index)) for index in indices[:10])
+    suffix = ", ..." if indices.size > 10 else ""
+    finite = values[np.isfinite(values)]
+    scale = (
+        f"; max |finite value| = {float(np.max(np.abs(finite))):.3g}"
+        if finite.size
+        else "; no finite values"
+    )
+    return (
+        f"{int(bad.sum())} of {values.size} non-finite "
+        f"({int(np.isnan(values).sum())} nan, {int(np.isinf(values).sum())} inf) "
+        f"at indices [{shown}{suffix}{scale}"
+    )
+
+
 def require_aligned_scores(
     left: np.ndarray,
     right: np.ndarray,
     label: str,
+    left_name: str = "left array",
+    right_name: str = "right array",
 ) -> tuple[np.ndarray, np.ndarray]:
     first = np.asarray(left, dtype=float)
     second = np.asarray(right, dtype=float)
@@ -80,8 +103,11 @@ def require_aligned_scores(
         raise ValueError(f"{label} must be one-dimensional and aligned.")
     if len(first) < MINIMUM_SAMPLE:
         raise ValueError(f"{label} needs at least two observations.")
-    if not np.isfinite(first).all() or not np.isfinite(second).all():
-        raise ValueError(f"{label} must be finite.")
+    if not (np.isfinite(first).all() and np.isfinite(second).all()):
+        raise ValueError(
+            f"{label} must be finite: {left_name} — {_nonfinite_detail(first)}; "
+            f"{right_name} — {_nonfinite_detail(second)}."
+        )
     return first, second
 
 
@@ -110,11 +136,14 @@ def calibration_bin_rows(
     tau_hat: np.ndarray,
     gamma: np.ndarray,
     n_bins: int,
+    label: str = "CATE predictions and proxy scores",
 ) -> list[dict[str, float]]:
     predicted, proxy = require_aligned_scores(
         tau_hat,
         gamma,
-        "CATE predictions and proxy scores",
+        label,
+        left_name="CATE predictions",
+        right_name="proxy scores",
     )
     rows: list[dict[str, float]] = []
     for bin_indices in prediction_bin_indices(predicted, n_bins):
@@ -443,12 +472,16 @@ class CATEEvaluator:
             for contrast in df_cate_predictions.columns:
                 if contrast not in robust_scores.columns:
                     continue
+                score_label = (
+                    f"{estimator_id}/{contrast}: CATE predictions and proxy scores"
+                )
                 tau_hat = df_cate_predictions[contrast].to_numpy(dtype=float)
                 gamma = robust_scores[contrast].to_numpy(dtype=float)
                 absolute_tolerance = absolute_eceth_tolerance(
                     tau_hat=tau_hat,
                     gamma=gamma,
                     tolerance_fraction=self.evaluation.eceth_tolerance,
+                    label=score_label,
                 )
                 eceth, eceth_se, eceth_pvalue = eceth_hypothesis_test(
                     tau_hat=tau_hat,
@@ -463,6 +496,7 @@ class CATEEvaluator:
                     tau_hat=tau_hat,
                     gamma=gamma,
                     n_bins=self.evaluation.calibration_bins,
+                    label=score_label,
                 )
                 data_dir = f"cate/{estimator_id}/{contrast}"
                 calibration_data_path = f"{data_dir}/calibration.csv"
@@ -541,6 +575,7 @@ def absolute_eceth_tolerance(
     tau_hat: np.ndarray,
     gamma: np.ndarray,
     tolerance_fraction: float,
+    label: str = "CATE predictions and proxy scores",
 ) -> float:
     """Fraction of Var(τ̂), or of Var(Γ) when every prediction is the same."""
     if tolerance_fraction <= 0.0:
@@ -548,7 +583,9 @@ def absolute_eceth_tolerance(
     predicted, scores = require_aligned_scores(
         tau_hat,
         gamma,
-        "CATE predictions and proxy scores",
+        label,
+        left_name="CATE predictions",
+        right_name="proxy scores",
     )
     prediction_variance = float(np.var(predicted, ddof=1))
     scale = prediction_variance if prediction_variance > 0.0 else float(np.var(scores, ddof=1))

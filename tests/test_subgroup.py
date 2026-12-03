@@ -19,18 +19,25 @@ from causal_pipeline.subgroup import (
     subgroup_split_table,
 )
 from causal_pipeline.plotting.subgroup_figures import (
+    ATE_KIND,
+    AXIS_LABELS,
     GROUP_BLOCK_KEY,
+    OVERALL_ATE_KIND,
     SPLIT_BLOCK_KEY,
     SUBGROUP_DIFFERENCES_FIGURE_NAME,
+    SUBGROUP_OVERALL_FIGURE_NAME,
     SUBGROUP_SPLITS_FIGURE_NAME,
     EstimateCell,
     Interval,
     build_difference_model,
+    build_layout,
+    build_overall_model,
     build_table_model,
     estimate_blocks,
     estimate_cell,
     format_p,
     plot_subgroup_differences_table,
+    plot_subgroup_overall_table,
     plot_subgroup_splits_table,
     split_text,
     write_subgroup_figures,
@@ -97,19 +104,38 @@ def _two_estimator_table() -> pd.DataFrame:
     return pd.concat(tables, ignore_index=True)
 
 
-def test_estimate_figure_model_puts_overall_row_first_with_only_estimator_blocks() -> None:
+def test_overall_figure_is_population_ate_without_stratification_columns() -> None:
     table = _two_estimator_table()
-    model = build_table_model(table=table, split_order=[("age", 60.0), ("x1", 0.5)])
+    model = build_overall_model(table=table, split_order=[("age", 60.0), ("x1", 0.5)])
+    assert model.show_stratification is False
     assert [block.key for block in model.blocks] == ["ipw", "aipw"]
+    assert [block.kind for block in model.blocks] == [OVERALL_ATE_KIND, OVERALL_ATE_KIND]
+    assert AXIS_LABELS[OVERALL_ATE_KIND] == "ATE"
     assert len(model.groups) == 1
     rows = model.groups[0].rows
-    assert [row.group for row in rows] == [OVERALL_LABEL, "age", "x1"]
-    assert [row.splits for row in rows] == ["", "≥ 60 / < 60", "≥ 0.5 / < 0.5"]
+    assert len(rows) == 1
+    assert rows[0].group == OVERALL_LABEL
     assert rows[0].is_overall
     assert rows[0].patients == "6"
     assert set(rows[0].intervals) == {"ipw", "aipw"}
-    assert set(rows[1].intervals) == {"ipw", "aipw"}
-    assert rows[1].patients == "4 / 2"
+    layout = build_layout(model)
+    assert layout.group is None
+    assert layout.splits is None
+    assert layout.patients.right > layout.patients.left
+
+
+def test_split_figure_is_ate_delta_without_population_row() -> None:
+    table = _two_estimator_table()
+    model = build_table_model(table=table, split_order=[("age", 60.0), ("x1", 0.5)])
+    assert model.show_stratification is True
+    assert [block.kind for block in model.blocks] == [ATE_KIND, ATE_KIND]
+    assert AXIS_LABELS[ATE_KIND] == "ATE Δ"
+    rows = model.groups[0].rows
+    assert [row.group for row in rows] == ["age", "x1"]
+    assert [row.splits for row in rows] == ["≥ 60 / < 60", "≥ 0.5 / < 0.5"]
+    assert not any(row.is_overall for row in rows)
+    assert set(rows[0].intervals) == {"ipw", "aipw"}
+    assert rows[0].patients == "4 / 2"
 
 
 def test_difference_model_has_split_then_group_blocks_and_no_overall_row() -> None:
@@ -212,7 +238,7 @@ def test_difference_figure_renders(test_output_dir) -> None:
     assert output.stat().st_size > 0
 
 
-def test_write_subgroup_figures_writes_both_images(test_output_dir) -> None:
+def test_write_subgroup_figures_writes_population_subgroup_and_difference_images(test_output_dir) -> None:
     output_dir = test_output_dir / "subgroup_both"
     output_dir.mkdir(parents=True, exist_ok=True)
     write_subgroup_figures(
@@ -220,6 +246,7 @@ def test_write_subgroup_figures_writes_both_images(test_output_dir) -> None:
         split_order=[("age", 60.0), ("x1", 0.5)],
         output_dir=output_dir,
     )
+    assert (output_dir / SUBGROUP_OVERALL_FIGURE_NAME).is_file()
     assert (output_dir / SUBGROUP_SPLITS_FIGURE_NAME).is_file()
     assert (output_dir / SUBGROUP_DIFFERENCES_FIGURE_NAME).is_file()
 
@@ -266,11 +293,17 @@ def test_figure_model_groups_each_contrast_with_its_own_overall_row() -> None:
         estimator_id="ipw",
         estimates=_estimates(["1_vs_0", "2_vs_0"]),
     )
-    model = build_table_model(table=table, split_order=[("age", 60.0)])
-    assert [group.title for group in model.groups] == ["1 vs 0", "2 vs 0"]
-    for group in model.groups:
+    overall = build_overall_model(table=table, split_order=[("age", 60.0)])
+    assert [group.title for group in overall.groups] == ["1 vs 0", "2 vs 0"]
+    for group in overall.groups:
+        assert len(group.rows) == 1
         assert group.rows[0].is_overall
-        assert [row.group for row in group.rows] == [OVERALL_LABEL, "age"]
+        assert group.rows[0].group == OVERALL_LABEL
+    splits = build_table_model(table=table, split_order=[("age", 60.0)])
+    assert [group.title for group in splits.groups] == ["1 vs 0", "2 vs 0"]
+    for group in splits.groups:
+        assert [row.group for row in group.rows] == ["age"]
+        assert not any(row.is_overall for row in group.rows)
 
 
 def test_estimate_cell_splits_estimate_p_and_interval() -> None:
@@ -278,6 +311,18 @@ def test_estimate_cell_splits_estimate_p_and_interval() -> None:
     assert cell == EstimateCell(estimate="1.23", pvalue="0.02", bounds="[0.80, 1.66]")
     assert estimate_cell(Interval(estimate=1.0, lower=0.0, upper=2.0, pvalue=0.004)).pvalue == "<0.01"
     assert format_p(float("nan")) == "NA"
+
+
+def test_overall_ate_figure_renders(test_output_dir) -> None:
+    output = test_output_dir / "subgroup" / SUBGROUP_OVERALL_FIGURE_NAME
+    output.parent.mkdir(parents=True, exist_ok=True)
+    plot_subgroup_overall_table(
+        table=_two_estimator_table(),
+        split_order=[("age", 60.0), ("x1", 0.5)],
+        save_path=str(output),
+    )
+    assert output.is_file()
+    assert output.stat().st_size > 0
 
 
 def test_subgroup_split_figure_renders_multiple_estimators(test_output_dir) -> None:

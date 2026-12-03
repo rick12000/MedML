@@ -76,7 +76,10 @@ def subgroup_split_table(
     differenced between the two sides. Each contrast uses its own treated arm
     against the control arm, so the split difference is computed per contrast.
     When ``estimates`` is the fitted ATE table, one overall row per contrast is
-    appended. Split columns on that row stay empty.
+    appended. Split columns on that row stay empty, and the population estimate
+    is stored in ``effect_difference``. The population figure labels that value
+    ATE. Subgroup rows in the same column are differences in average treatment
+    effect, labeled ATE Δ, and are drawn on a separate figure.
     """
     scored_rows = dataset.df.iloc[np.asarray(scores.positions, dtype=int)]
     outcome = scored_rows[dataset.outcome].to_numpy(dtype=float)

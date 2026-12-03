@@ -1,20 +1,28 @@
-"""Forest-style table for pre-specified subgroup split results.
+"""Forest-style tables for the population average treatment effect and pre-specified splits.
 
-Two images are written per subgroup table.
+Three images are written per subgroup table.
 
-The estimate figure has one row per subgroup split. When several treatment contrasts
-were estimated, rows are grouped by contrast. The overall row (``All``) leads each group
-and is highlighted. Each estimator gets an ATE block.
+The population figure has one row per treatment contrast: the average treatment effect
+on the whole scored sample. It keeps the patient count and drops the variable and splits
+columns, because there is no stratification. Each estimator gets an ATE block. The
+estimate column is labeled ATE. On the source table that value is stored in
+``effect_difference`` beside an empty cutoff, which is the population estimate, not a
+subgroup contrast.
+
+The subgroup figure has one row per pre-specified split and no population row. When
+several treatment contrasts were estimated, rows are grouped by contrast. Each estimator
+gets an ATE block labeled ATE Δ, the difference in average treatment effect across the
+cutoff.
 
 The difference figure has one row per subgroup split, grouped by contrast. It has two
 unadjusted blocks. The split difference is the treated-minus-untreated outcome gap on
 each side of the cutoff, differenced between the two sides. The group difference is the
 mean outcome above the cutoff minus the mean outcome below it.
 
-Columns are a shared descriptive part followed by blocks. The descriptive part is the
+Columns are a shared descriptive part followed by blocks. Stratified figures use the
 variable (split column), the splits (cutoff sides, or ``1 / 0`` for binary variables),
-and the patient counts. Each block
-holds a delta column, a confidence-interval column, a p column, and a forest column.
+and the patient counts. The population figure uses only the patient counts. Each block
+holds an estimate column, a confidence-interval column, a p column, and a forest column.
 
 The figure is drawn on one canvas measured in inches. Column widths come from the text
 each column holds, so spacing stays tight whatever the labels are.
@@ -49,12 +57,15 @@ from causal_pipeline.core.config import ArbitraryTypesModel
 from causal_pipeline.subgroup import ABOVE_CUTOFF_RULE, OVERALL_LABEL
 from causal_pipeline.core.utils import DEFAULT_FIGURE_FORMAT, figure_file, save_figure
 
+SUBGROUP_OVERALL_STEM = "overall_ate"
 SUBGROUP_SPLITS_STEM = "subgroup_splits"
 SUBGROUP_DIFFERENCES_STEM = "subgroup_differences"
+SUBGROUP_OVERALL_FIGURE_NAME = figure_file(SUBGROUP_OVERALL_STEM)
 SUBGROUP_SPLITS_FIGURE_NAME = figure_file(SUBGROUP_SPLITS_STEM)
 SUBGROUP_DIFFERENCES_FIGURE_NAME = figure_file(SUBGROUP_DIFFERENCES_STEM)
 
 DELTA = "Δ"
+OVERALL_ATE_KIND = "overall_ate"
 ATE_KIND = "ate"
 SPLIT_KIND = "split"
 GROUP_KIND = "group"
@@ -63,6 +74,7 @@ GROUP_BLOCK_KEY = "group_difference"
 SPLIT_DIFFERENCE_TITLE = "Split Difference"
 GROUP_DIFFERENCE_TITLE = "Group Difference"
 AXIS_LABELS = {
+    OVERALL_ATE_KIND: "ATE",
     ATE_KIND: f"ATE {DELTA}",
     SPLIT_KIND: f"Split {DELTA}",
     GROUP_KIND: f"Group {DELTA}",
@@ -142,6 +154,7 @@ class TableModel(ArbitraryTypesModel):
     blocks: tuple[Block, ...]
     groups: tuple[ContrastGroup, ...]
     ci_percent: int
+    show_stratification: bool = True
 
 
 class EstimateCell(ArbitraryTypesModel):
@@ -178,14 +191,20 @@ class BlockColumns(ArbitraryTypesModel):
 class TableLayout(ArbitraryTypesModel):
     left: float
     right: float
-    group: Span
-    splits: Span
+    group: Span | None
+    splits: Span | None
     patients: Span
     blocks: tuple[BlockColumns, ...]
 
     @property
     def width(self) -> float:
         return self.right + MARGIN_INCHES
+
+    @property
+    def label_left(self) -> float:
+        if self.group is not None:
+            return self.group.left
+        return self.patients.left
 
 
 class VerticalLayout(ArbitraryTypesModel):
@@ -195,12 +214,26 @@ class VerticalLayout(ArbitraryTypesModel):
     height: float
 
 
+def plot_subgroup_overall_table(
+    table: pd.DataFrame,
+    split_order: Sequence[tuple[str, float]],
+    save_path: str,
+) -> None:
+    """Write the population figure: one ATE block per estimator, no stratification columns."""
+    if table.empty:
+        return
+    model = build_overall_model(table=table, split_order=split_order)
+    if not any(group.rows for group in model.groups):
+        return
+    _save_model(model, save_path)
+
+
 def plot_subgroup_splits_table(
     table: pd.DataFrame,
     split_order: Sequence[tuple[str, float]],
     save_path: str,
 ) -> None:
-    """Write the estimate figure: one ATE block per estimator."""
+    """Write the subgroup figure: one ATE Δ block per estimator, no population row."""
     if table.empty:
         return
     model = build_table_model(table=table, split_order=split_order)
@@ -229,8 +262,11 @@ def write_subgroup_figures(
     output_dir: str | Path,
     figure_format: str = DEFAULT_FIGURE_FORMAT,
 ) -> None:
-    """Write both subgroup images into ``output_dir``."""
+    """Write the population ATE, subgroup ATE Δ, and unadjusted difference images into ``output_dir``."""
     output = Path(output_dir)
+    plot_subgroup_overall_table(
+        table, split_order, str(output / figure_file(SUBGROUP_OVERALL_STEM, figure_format))
+    )
     plot_subgroup_splits_table(
         table, split_order, str(output / figure_file(SUBGROUP_SPLITS_STEM, figure_format))
     )
@@ -249,14 +285,15 @@ def _save_model(model: TableModel, save_path: str) -> None:
 # Data model
 
 
-def estimate_blocks(table: pd.DataFrame) -> tuple[Block, ...]:
-    """One ATE block per estimator in ``table``.
+def estimate_blocks(table: pd.DataFrame, kind: str = ATE_KIND) -> tuple[Block, ...]:
+    """One estimate block per estimator in ``table``.
 
+    ``kind`` selects the column label: population ATE, or ATE Δ for subgroup splits.
     Safe to call on a table that stacks several scenarios, because it never groups rows.
     """
     estimators = unique_strings(table["estimator"])
     return tuple(
-        Block(key=estimator, title=display_estimator(estimator), kind=ATE_KIND) for estimator in estimators
+        Block(key=estimator, title=display_estimator(estimator), kind=kind) for estimator in estimators
     )
 
 
@@ -268,12 +305,23 @@ def difference_blocks() -> tuple[Block, ...]:
     )
 
 
+def build_overall_model(table: pd.DataFrame, split_order: Sequence[tuple[str, float]]) -> TableModel:
+    return build_model(
+        table=table,
+        blocks=estimate_blocks(table, kind=OVERALL_ATE_KIND),
+        split_order=split_order,
+        make_group=overall_group,
+        show_stratification=False,
+    )
+
+
 def build_table_model(table: pd.DataFrame, split_order: Sequence[tuple[str, float]]) -> TableModel:
     return build_model(
         table=table,
         blocks=estimate_blocks(table),
         split_order=split_order,
         make_group=contrast_group,
+        show_stratification=True,
     )
 
 
@@ -283,6 +331,7 @@ def build_difference_model(table: pd.DataFrame, split_order: Sequence[tuple[str,
         blocks=difference_blocks(),
         split_order=split_order,
         make_group=difference_group,
+        show_stratification=True,
     )
 
 
@@ -291,6 +340,7 @@ def build_model(
     blocks: tuple[Block, ...],
     split_order: Sequence[tuple[str, float]],
     make_group: Callable[[pd.DataFrame, Sequence[tuple[str, float]], str], ContrastGroup],
+    show_stratification: bool,
 ) -> TableModel:
     contrasts = unique_strings(table["contrast"])
     multi_contrast = len(contrasts) > 1
@@ -303,18 +353,29 @@ def build_model(
         for contrast in contrasts
     )
     ci_percent = round(float(table["confidence_level"].iloc[0]) * 100)
-    return TableModel(blocks=blocks, groups=groups, ci_percent=ci_percent)
+    return TableModel(
+        blocks=blocks,
+        groups=groups,
+        ci_percent=ci_percent,
+        show_stratification=show_stratification,
+    )
+
+
+def overall_group(frame: pd.DataFrame, split_order: Sequence[tuple[str, float]], title: str) -> ContrastGroup:
+    """Population row only. Patient count still comes from any split of the same sample."""
+    overall = overall_row(frame, overall_patients(frame, split_order))
+    rows = (overall,) if overall is not None else ()
+    return ContrastGroup(title=title, rows=rows)
 
 
 def contrast_group(frame: pd.DataFrame, split_order: Sequence[tuple[str, float]], title: str) -> ContrastGroup:
+    """Subgroup rows only. The population estimate is a separate figure."""
     split_rows = [
         row
         for column, cutoff in split_order
         if (row := split_row(frame, column, cutoff)) is not None
     ]
-    overall = overall_row(frame, overall_patients(frame, split_order))
-    rows = [overall, *split_rows] if overall is not None else split_rows
-    return ContrastGroup(title=title, rows=tuple(rows))
+    return ContrastGroup(title=title, rows=tuple(split_rows))
 
 
 def difference_group(frame: pd.DataFrame, split_order: Sequence[tuple[str, float]], title: str) -> ContrastGroup:
@@ -509,24 +570,27 @@ def cell_for_row(row: SubgroupRow, key: str) -> EstimateCell | None:
 
 def build_layout(model: TableModel) -> TableLayout:
     rows = [row for group in model.groups for row in group.rows]
-    group_width = max(
-        text_width(GROUP_HEADER, HEADER_FONT_SIZE, "bold"),
-        widest((row.group for row in rows if not row.is_overall), TEXT_FONT_SIZE),
-        widest((row.group for row in rows if row.is_overall), TEXT_FONT_SIZE, "bold"),
-    )
-    splits_width = max(
-        text_width(SPLITS_HEADER, HEADER_FONT_SIZE, "bold"),
-        widest((row.splits for row in rows), TEXT_FONT_SIZE),
-    )
     patients_width = max(
         text_width(PATIENTS_HEADER, HEADER_FONT_SIZE, "bold"),
         widest((row.patients for row in rows), TEXT_FONT_SIZE),
     )
     cursor = MARGIN_INCHES
-    group = Span(left=cursor, right=cursor + group_width)
-    cursor = group.right + COLUMN_GAP_INCHES
-    splits = Span(left=cursor, right=cursor + splits_width)
-    cursor = splits.right + COLUMN_GAP_INCHES
+    group = None
+    splits = None
+    if model.show_stratification:
+        group_width = max(
+            text_width(GROUP_HEADER, HEADER_FONT_SIZE, "bold"),
+            widest((row.group for row in rows if not row.is_overall), TEXT_FONT_SIZE),
+            widest((row.group for row in rows if row.is_overall), TEXT_FONT_SIZE, "bold"),
+        )
+        splits_width = max(
+            text_width(SPLITS_HEADER, HEADER_FONT_SIZE, "bold"),
+            widest((row.splits for row in rows), TEXT_FONT_SIZE),
+        )
+        group = Span(left=cursor, right=cursor + group_width)
+        cursor = group.right + COLUMN_GAP_INCHES
+        splits = Span(left=cursor, right=cursor + splits_width)
+        cursor = splits.right + COLUMN_GAP_INCHES
     patients = Span(left=cursor, right=cursor + patients_width)
     cursor = patients.right + BLOCK_GAP_INCHES
 
@@ -658,10 +722,12 @@ def draw_header(canvas, model: TableModel, layout: TableLayout, vertical: Vertic
     sub_middle = vertical.header_top + HEADER_PARENT_INCHES + HEADER_SUB_INCHES / 2
     ci_header = f"{model.ci_percent}% CI"
     draw_rule(canvas, layout, vertical.header_top, INK, 0.9)
-    write_text(canvas, layout.group.left, sub_middle, GROUP_HEADER, ha="left",
-               size=HEADER_FONT_SIZE, color=MUTED_INK, weight="bold")
-    write_text(canvas, layout.splits.center, sub_middle, SPLITS_HEADER,
-               size=HEADER_FONT_SIZE, color=MUTED_INK, weight="bold")
+    if layout.group is not None:
+        write_text(canvas, layout.group.left, sub_middle, GROUP_HEADER, ha="left",
+                   size=HEADER_FONT_SIZE, color=MUTED_INK, weight="bold")
+    if layout.splits is not None:
+        write_text(canvas, layout.splits.center, sub_middle, SPLITS_HEADER,
+                   size=HEADER_FONT_SIZE, color=MUTED_INK, weight="bold")
     write_text(canvas, layout.patients.center, sub_middle, PATIENTS_HEADER,
                size=HEADER_FONT_SIZE, color=MUTED_INK, weight="bold")
     for columns in layout.blocks:
@@ -688,7 +754,7 @@ def draw_body(
         if group.title:
             if index > 0:
                 draw_rule(canvas, layout, top, RULE_COLOR, 0.6)
-            write_text(canvas, layout.group.left, top + GROUP_TITLE_INCHES / 2, group.title,
+            write_text(canvas, layout.label_left, top + GROUP_TITLE_INCHES / 2, group.title,
                        ha="left", size=HEADER_FONT_SIZE, color=INK, weight="bold")
             top += GROUP_TITLE_INCHES
         for row in group.rows:
@@ -748,8 +814,10 @@ def draw_row(
                 zorder=0,
             )
         )
-    write_text(canvas, layout.group.left, middle, row.group, ha="left", color=color, weight=weight)
-    write_text(canvas, layout.splits.center, middle, row.splits, color=color, weight=weight)
+    if layout.group is not None:
+        write_text(canvas, layout.group.left, middle, row.group, ha="left", color=color, weight=weight)
+    if layout.splits is not None:
+        write_text(canvas, layout.splits.center, middle, row.splits, color=color, weight=weight)
     write_text(canvas, layout.patients.center, middle, row.patients, color=color, weight=weight)
     for columns in layout.blocks:
         interval = row.intervals.get(columns.block.key)

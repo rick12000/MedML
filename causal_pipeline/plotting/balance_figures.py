@@ -8,6 +8,9 @@ perfect balance.
 
 Multi-arm analyses get one panel per arm contrast. The legend sits centred beneath the
 chart in a single row of two columns.
+
+The layout is explicit in inches so the axes stay close to square-ish and the vertical
+gaps match the joint propensity figure.
 """
 
 from __future__ import annotations
@@ -19,21 +22,30 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
 from causal_pipeline.plotting.figures import (
-    DIAGNOSTIC_LABEL_SIZE,
+    DIAGNOSTIC_LEGEND_BAND_INCHES,
     DIAGNOSTIC_LEGEND_SIZE,
+    DIAGNOSTIC_MARKER_AREA,
+    DIAGNOSTIC_STACK_GAP_INCHES,
+    DIAGNOSTIC_TICK_BAND_INCHES,
+    DIAGNOSTIC_TICK_SIZE,
+    DIAGNOSTIC_TITLE_BAND_INCHES,
+    DIAGNOSTIC_TITLE_PAD_INCHES,
     DIAGNOSTIC_TITLE_SIZE,
-    EFFECT_FIGURE_WIDTH,
+    DIAGNOSTIC_XLABEL_BAND_INCHES,
     INK,
     REFERENCE_COLOR,
     REFERENCE_LINEWIDTH,
+    add_inch_axes,
     configure_effect_axis,
     diagnostic_color,
     display_contrast,
     mark_diagnostic_panel,
-    place_bottom_strip_legend,
+    place_legend_under_axis,
     publication_style,
     row_positions,
+    set_diagnostic_xlabel,
     style_diagnostic_axis,
+    widest,
 )
 from causal_pipeline.core.utils import figure_file, save_figure
 
@@ -50,15 +62,18 @@ CONNECTOR_COLOR = "#C5CED6"
 CONNECTOR_WIDTH = 1.0
 UNADJUSTED_EDGE_WIDTH = 1.2
 WEIGHTED_EDGE_WIDTH = 0.6
-LOVE_MARKER_AREA = 38.0
 THRESHOLD = 0.1
 THRESHOLD_LINESTYLE = (0, (1.1, 1.6))
-LOVE_ROW_INCHES = 0.54
-LOVE_PANEL_PAD_INCHES = 1.35
-LOVE_MIN_PANEL_INCHES = 2.75
-LEGEND_HEIGHT_INCHES = 0.78
-LABEL_FONT_SIZE = DIAGNOSTIC_LABEL_SIZE
-LEGEND_FONT_SIZE = DIAGNOSTIC_LEGEND_SIZE
+# Row pitch sets the axes height, so ten covariates give a near-square chart at this label width.
+LOVE_ROW_INCHES = 0.27
+LOVE_MIN_AXES_INCHES = 2.40
+LOVE_AXES_WIDTH_INCHES = 3.10
+LABEL_TO_AXES_INCHES = 0.16
+RIGHT_MARGIN_INCHES = 0.30
+TOP_MARGIN_INCHES = 0.10
+BOTTOM_MARGIN_INCHES = 0.12
+# Space from a panel's top edge to its axes top: title pad plus cap height plus a little air.
+PANEL_TITLE_BAND_INCHES = DIAGNOSTIC_TITLE_BAND_INCHES
 X_LABEL = "Standardized Mean Difference"
 BALANCE_TITLE = "Covariate Balance"
 
@@ -81,28 +96,51 @@ def compose_covariate_balance(
     if max_covariates < 1:
         raise ValueError("max_covariates must be at least 1.")
     panels = balance_panels(balance, max_covariates=max_covariates)
-    heights = [
-        max(LOVE_MIN_PANEL_INCHES, LOVE_ROW_INCHES * len(frame) + LOVE_PANEL_PAD_INCHES)
-        for _, frame in panels
-    ]
-    figure_height = float(sum(heights) + LEGEND_HEIGHT_INCHES)
-    figure, grid = plt.subplots(
-        nrows=len(panels),
-        ncols=1,
-        figsize=(EFFECT_FIGURE_WIDTH, figure_height),
-        squeeze=False,
-        gridspec_kw={"height_ratios": heights},
-    )
-    axes = [grid[index, 0] for index in range(len(panels))]
-    for index, ((contrast, frame), axis) in enumerate(zip(panels, axes, strict=True)):
-        is_last = index == len(panels) - 1
-        draw_balance_panel(axis=axis, frame=frame, xlabel=X_LABEL if is_last else "", contrast=contrast)
-    figure.tight_layout(rect=(0.0, LEGEND_HEIGHT_INCHES / figure_height, 1.0, 1.0))
-    if len(panels) > 1:
-        for index, axis in enumerate(axes):
-            mark_diagnostic_panel(axis, index)
-    place_legend_below(figure, axes[-1], axes[0])
+    with publication_style():
+        label_width = max(
+            widest(frame["covariate"].astype(str).tolist(), DIAGNOSTIC_TICK_SIZE) for _, frame in panels
+        )
+        axes_heights = [love_axes_height(frame) for _, frame in panels]
+        figure_width = label_width + LABEL_TO_AXES_INCHES + LOVE_AXES_WIDTH_INCHES + RIGHT_MARGIN_INCHES
+        figure_height = (
+            TOP_MARGIN_INCHES
+            + sum(PANEL_TITLE_BAND_INCHES + height + DIAGNOSTIC_TICK_BAND_INCHES for height in axes_heights)
+            + DIAGNOSTIC_XLABEL_BAND_INCHES
+            + DIAGNOSTIC_STACK_GAP_INCHES
+            + DIAGNOSTIC_LEGEND_BAND_INCHES
+            + BOTTOM_MARGIN_INCHES
+        )
+        figure = plt.figure(figsize=(figure_width, figure_height))
+        axes: list[Axes] = []
+        top = TOP_MARGIN_INCHES
+        left = label_width + LABEL_TO_AXES_INCHES
+        for index, ((contrast, frame), height) in enumerate(zip(panels, axes_heights, strict=True)):
+            is_last = index == len(panels) - 1
+            axis = add_inch_axes(
+                figure,
+                left,
+                top + PANEL_TITLE_BAND_INCHES,
+                LOVE_AXES_WIDTH_INCHES,
+                height,
+            )
+            draw_balance_panel(axis=axis, frame=frame, xlabel=X_LABEL if is_last else "", contrast=contrast)
+            axes.append(axis)
+            top += PANEL_TITLE_BAND_INCHES + height + DIAGNOSTIC_TICK_BAND_INCHES
+        if len(panels) > 1:
+            for index, axis in enumerate(axes):
+                mark_diagnostic_panel(axis, index, left_inches=0.0)
+        place_legend_under_axis(
+            figure=figure,
+            anchor=axes[-1],
+            handles_axis=axes[0],
+            ncol=2,
+            fontsize=DIAGNOSTIC_LEGEND_SIZE,
+        )
     return figure
+
+
+def love_axes_height(frame: pd.DataFrame) -> float:
+    return max(LOVE_MIN_AXES_INCHES, LOVE_ROW_INCHES * len(frame))
 
 
 def balance_panels(balance: pd.DataFrame, max_covariates: int) -> list[tuple[str, pd.DataFrame]]:
@@ -151,7 +189,7 @@ def draw_balance_panel(axis: Axes, frame: pd.DataFrame, xlabel: str, contrast: s
     axis.scatter(
         unadjusted,
         positions,
-        s=LOVE_MARKER_AREA,
+        s=DIAGNOSTIC_MARKER_AREA,
         facecolors="white",
         edgecolors=UNADJUSTED_COLOR,
         linewidths=UNADJUSTED_EDGE_WIDTH,
@@ -161,7 +199,7 @@ def draw_balance_panel(axis: Axes, frame: pd.DataFrame, xlabel: str, contrast: s
     axis.scatter(
         weighted,
         positions,
-        s=LOVE_MARKER_AREA,
+        s=DIAGNOSTIC_MARKER_AREA,
         color=WEIGHTED_COLOR,
         edgecolors="white",
         linewidths=WEIGHTED_EDGE_WIDTH,
@@ -178,24 +216,14 @@ def draw_balance_panel(axis: Axes, frame: pd.DataFrame, xlabel: str, contrast: s
         reference_zorder=1,
     )
     style_diagnostic_axis(axis)
+    if xlabel:
+        set_diagnostic_xlabel(axis, xlabel)
     title = BALANCE_TITLE if contrast == "" else display_contrast(contrast)
     axis.set_title(
         title,
         loc="center",
-        pad=8,
+        pad=DIAGNOSTIC_TITLE_PAD_INCHES * 72.0,
         fontsize=DIAGNOSTIC_TITLE_SIZE,
         fontweight="bold",
         color=INK,
-    )
-    axis.xaxis.label.set_size(LABEL_FONT_SIZE)
-
-
-def place_legend_below(figure: Figure, chart_axis: Axes, handle_axis: Axes) -> None:
-    """Two-column legend centred under the chart, in the strip reserved beneath the x-axis label."""
-    place_bottom_strip_legend(
-        figure=figure,
-        anchor=chart_axis,
-        handles_axis=handle_axis,
-        ncol=2,
-        fontsize=LEGEND_FONT_SIZE,
     )

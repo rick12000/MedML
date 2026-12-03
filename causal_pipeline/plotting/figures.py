@@ -15,6 +15,7 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.legend import Legend
 from matplotlib.lines import Line2D
 
 from causal_pipeline.core.config import ArbitraryTypesModel
@@ -68,11 +69,28 @@ TICK_LABEL_SIZE = 7.5
 METRIC_TABLE_FONT_SIZE = 7.5
 PANEL_LABEL_SIZE = 9.0
 LEGEND_FONT_SIZE = 7.5
-DIAGNOSTIC_LABEL_SIZE = 21.0
-DIAGNOSTIC_TICK_SIZE = 18.0
-DIAGNOSTIC_TITLE_SIZE = 27.5
-DIAGNOSTIC_LEGEND_SIZE = 19.0
-DIAGNOSTIC_PANEL_LETTER_X_INCHES = 0.42
+# One type scale for the diagnostic figures (overlap, balance, selection, hourly counts).
+# Sizes are points on figures about 4.5 to 7 inches wide, so they stay legible when a page is
+# zoomed out. Every diagnostic figure uses this scale, so text sizes relate consistently to
+# each other and to the markers and lines.
+DIAGNOSTIC_LABEL_SIZE = 9.5
+DIAGNOSTIC_TICK_SIZE = 8.5
+DIAGNOSTIC_TITLE_SIZE = 11.5
+DIAGNOSTIC_LEGEND_SIZE = 8.5
+DIAGNOSTIC_ANNOTATION_SIZE = 8.0
+DIAGNOSTIC_PANEL_LETTER_SIZE = 11.5
+DIAGNOSTIC_MARKER_AREA = 52.0
+DIAGNOSTIC_TICK_LENGTH = 3.0
+# Vertical rhythm, in inches. A title sits DIAGNOSTIC_TITLE_PAD_INCHES above its axes baseline.
+# Below the axes: tick labels, then the x label, then a gap, then the legend, then a gap, then
+# any sample-size boxes. The two gaps are equal so the stack reads evenly.
+DIAGNOSTIC_TITLE_PAD_INCHES = 0.30
+DIAGNOSTIC_TITLE_BAND_INCHES = DIAGNOSTIC_TITLE_PAD_INCHES + 0.16
+DIAGNOSTIC_TICK_BAND_INCHES = 0.32
+DIAGNOSTIC_XLABEL_BAND_INCHES = 0.22
+DIAGNOSTIC_STACK_GAP_INCHES = 0.24
+DIAGNOSTIC_LEGEND_BAND_INCHES = 0.24
+DIAGNOSTIC_PANEL_GAP_INCHES = 0.30
 P_VALUE_FLOOR = 0.001
 P_VALUE_TABLE_FLOOR = 0.01
 SIGNIFICANCE_ALPHA = 0.05
@@ -242,7 +260,13 @@ def diagnostic_color(index: int) -> str:
 def style_diagnostic_axis(axis: Axes) -> None:
     """Open spines with the larger type used by the overlap and balance figures."""
     style_axis(axis)
-    axis.tick_params(axis="both", which="major", labelsize=DIAGNOSTIC_TICK_SIZE, pad=3)
+    axis.tick_params(
+        axis="both",
+        which="major",
+        labelsize=DIAGNOSTIC_TICK_SIZE,
+        length=DIAGNOSTIC_TICK_LENGTH,
+        pad=2.0,
+    )
     axis.xaxis.label.set_size(DIAGNOSTIC_LABEL_SIZE)
     axis.yaxis.label.set_size(DIAGNOSTIC_LABEL_SIZE)
     axis.title.set_size(DIAGNOSTIC_TITLE_SIZE)
@@ -305,17 +329,24 @@ def panel_width_inches(axis: Axes) -> float:
     return axis.get_position().width * float(figure.get_size_inches()[0])
 
 
-def mark_diagnostic_panel(axis: Axes, index: int) -> None:
-    """Panel letter in the left margin, centred on the plot and outside the data region."""
-    width = panel_width_inches(axis)
+def mark_diagnostic_panel(axis: Axes, index: int, left_inches: float = 0.0) -> None:
+    """Panel letter on the title line, its left edge ``left_inches`` from the figure's left edge.
+
+    The letter sits beside the chart title, above the axes, so it never meets tick or axis labels.
+    """
+    figure_width = float(axis.figure.get_size_inches()[0])
+    position = axis.get_position()
+    axes_left = position.x0 * figure_width
+    axes_width = position.width * figure_width
+    axes_height = position.height * float(axis.figure.get_size_inches()[1])
     axis.text(
-        -DIAGNOSTIC_PANEL_LETTER_X_INCHES / width,
-        0.5,
+        (left_inches - axes_left) / axes_width,
+        1.0 + DIAGNOSTIC_TITLE_PAD_INCHES / axes_height,
         f"({panel_letter(index)})",
         transform=axis.transAxes,
-        ha="right",
-        va="center",
-        fontsize=DIAGNOSTIC_TITLE_SIZE,
+        ha="left",
+        va="baseline",
+        fontsize=DIAGNOSTIC_PANEL_LETTER_SIZE,
         fontweight="bold",
         color=INK,
         clip_on=False,
@@ -332,30 +363,10 @@ def place_outside_legend(axis: Axes) -> None:
     )
 
 
-def place_bottom_strip_legend(
-    figure: Figure,
-    anchor: Axes,
-    handles_axis: Axes,
-    ncol: int,
-    fontsize: float = DIAGNOSTIC_LEGEND_SIZE,
-) -> None:
-    """Legend centred in the strip reserved beneath ``anchor``."""
-    handles, labels = handles_axis.get_legend_handles_labels()
-    position = anchor.get_position()
-    figure.legend(
-        handles,
-        labels,
-        loc="lower center",
-        bbox_to_anchor=((position.x0 + position.x1) / 2, 0.0),
-        bbox_transform=figure.transFigure,
-        ncol=ncol,
-        frameon=False,
-        fontsize=fontsize,
-        columnspacing=1.6,
-        handletextpad=0.5,
-        handlelength=1.4,
-        borderaxespad=0.0,
-    )
+def visual_bottom_fraction(figure: Figure, artist) -> float:
+    """Figure-fraction height of an artist's bottom edge, measured from its rendered extent."""
+    renderer = figure.canvas.get_renderer()
+    return float(artist.get_window_extent(renderer).y0 / figure.bbox.height)
 
 
 def place_legend_under_axis(
@@ -363,30 +374,46 @@ def place_legend_under_axis(
     anchor: Axes,
     handles_axis: Axes,
     ncol: int,
-    clearance_inches: float,
     fontsize: float = DIAGNOSTIC_LEGEND_SIZE,
-) -> None:
-    """Legend centred under ``anchor``, with its top ``clearance_inches`` below the axes."""
+) -> Legend:
+    """Legend centred under ``anchor``, its top one stack gap below the rendered x label."""
     handles, labels = handles_axis.get_legend_handles_labels()
     position = anchor.get_position()
     figure_height = float(figure.get_size_inches()[1])
-    figure.legend(
+    gap = DIAGNOSTIC_STACK_GAP_INCHES / figure_height
+    top = visual_bottom_fraction(figure, anchor.xaxis.label) - gap
+    return figure.legend(
         handles,
         labels,
         loc="upper center",
-        bbox_to_anchor=(
-            (position.x0 + position.x1) / 2,
-            position.y0 - clearance_inches / figure_height,
-        ),
+        bbox_to_anchor=((position.x0 + position.x1) / 2, top),
         bbox_transform=figure.transFigure,
         ncol=ncol,
         frameon=False,
         fontsize=fontsize,
-        columnspacing=1.5,
-        handletextpad=0.45,
-        handlelength=1.4,
+        columnspacing=1.6,
+        handletextpad=0.5,
+        handlelength=1.6,
+        borderpad=0.2,
         borderaxespad=0.0,
     )
+
+
+def diagnostic_legend_clearance_inches() -> float:
+    """Inches from an axes bottom to the top of the legend row: tick band, x label band, gap."""
+    return DIAGNOSTIC_TICK_BAND_INCHES + DIAGNOSTIC_XLABEL_BAND_INCHES + DIAGNOSTIC_STACK_GAP_INCHES
+
+
+def diagnostic_box_clearance_inches() -> float:
+    """Inches from an axes bottom to the top of the sample-size boxes, below the legend row."""
+    return diagnostic_legend_clearance_inches() + DIAGNOSTIC_LEGEND_BAND_INCHES + DIAGNOSTIC_STACK_GAP_INCHES
+
+
+def set_diagnostic_xlabel(axis: Axes, text: str) -> None:
+    """X label whose top sits one tick band below the axes, so the stack below is fixed in inches."""
+    axis.set_xlabel(text, fontsize=DIAGNOSTIC_LABEL_SIZE)
+    axes_height = axis.get_position().height * float(axis.figure.get_size_inches()[1])
+    axis.xaxis.set_label_coords(0.5, -DIAGNOSTIC_TICK_BAND_INCHES / axes_height, transform=axis.transAxes)
 
 
 def add_horizontal_reference(axis: Axes, location: float) -> None:

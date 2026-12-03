@@ -15,12 +15,14 @@ from causal_pipeline.plotting.figures import (
     compose_evaluation_figure,
     compose_interval_estimates,
     compose_point_estimates,
+    draw_ranking_axis,
     drop_nonfinite_effect_estimates,
     estimator_style,
     format_p_value,
     plot_evaluation_figure,
     plot_interval_estimates,
     plot_point_estimates,
+    toc_axis_limits,
 )
 from tests.cache_paths import artifact_path
 
@@ -290,6 +292,54 @@ def test_evaluation_figure_marks_missing_estimator_as_na() -> None:
     texts = [text.get_text() for text in figure.findobj(Text)]
     assert "NA" in texts
     plt.close(figure)
+
+
+def test_ranking_axis_clips_a_shared_prefix_and_keeps_the_points() -> None:
+    spiked = RankingSeries(
+        estimator_id="s_learner",
+        toc_fraction=np.array([0.0, 0.01, 0.5, 1.0]),
+        toc_value=np.array([0.0, 100.0, 0.5, 0.0]),
+        autoc=0.01,
+        autoc_p_value=0.2,
+        qini=0.01,
+        qini_p_value=0.2,
+    )
+    bulk = RankingSeries(
+        estimator_id="t_learner",
+        toc_fraction=np.array([0.0, 0.2, 1.0]),
+        toc_value=np.array([0.0, 2.0, 0.0]),
+        autoc=0.02,
+        autoc_p_value=0.2,
+        qini=0.01,
+        qini_p_value=0.2,
+    )
+    figure, axis = plt.subplots()
+    draw_ranking_axis(axis, [spiked, bulk])
+    lower, upper = axis.get_ylim()
+    assert lower == pytest.approx(-0.32)
+    assert upper == pytest.approx(4.32)
+    assert axis.get_xlim() == (0.0, 1.0)
+    plotted = [np.asarray(line.get_ydata(), dtype=float) for line in axis.lines]
+    assert any(np.max(line) == pytest.approx(100.0) for line in plotted)
+    plt.close(figure)
+
+
+def test_toc_axis_keeps_the_data_range_inside_the_bulk_multiple() -> None:
+    lower, upper = toc_axis_limits(
+        fraction=np.array([0.0, 0.5, 1.0]),
+        value=np.array([0.0, 0.4, 0.0]),
+    )
+    assert lower == pytest.approx(-0.032)
+    assert upper == pytest.approx(0.432)
+
+
+def test_toc_axis_clips_a_negative_prefix() -> None:
+    lower, upper = toc_axis_limits(
+        fraction=np.array([0.0, 0.01, 0.5, 1.0]),
+        value=np.array([0.0, -100.0, -1.0, 0.0]),
+    )
+    assert lower == pytest.approx(-2.16)
+    assert upper == pytest.approx(0.16)
 
 
 def test_estimator_style_is_fixed_per_estimator() -> None:

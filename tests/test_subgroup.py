@@ -104,6 +104,15 @@ def _two_estimator_table() -> pd.DataFrame:
     return pd.concat(tables, ignore_index=True)
 
 
+def test_default_table_model_omits_p_value_columns() -> None:
+    table = _two_estimator_table()
+    model = build_table_model(table=table, split_order=[("age", 60.0)])
+    assert model.include_pvalues is False
+    layout = build_layout(model)
+    for columns in layout.blocks:
+        assert columns.pvalue.left == columns.pvalue.right
+
+
 def test_overall_figure_is_population_ate_without_stratification_columns() -> None:
     table = _two_estimator_table()
     model = build_overall_model(table=table, split_order=[("age", 60.0), ("x1", 0.5)])
@@ -141,6 +150,7 @@ def test_split_figure_is_ate_delta_without_population_row() -> None:
 def test_difference_model_has_split_then_group_blocks_and_no_overall_row() -> None:
     table = _two_estimator_table()
     model = build_difference_model(table=table, split_order=[("age", 60.0), ("x1", 0.5)])
+    assert model.include_pvalues is False
     assert [block.key for block in model.blocks] == [SPLIT_BLOCK_KEY, GROUP_BLOCK_KEY]
     assert len(model.groups) == 1
     rows = model.groups[0].rows

@@ -48,6 +48,7 @@ from causal_pipeline.plotting.figures import (
     display_contrast,
     display_estimator,
     draw_line,
+    is_significant_p_value,
     publication_style,
     text_width,
     widest,
@@ -120,6 +121,8 @@ TICK_TARGET_COUNT = 5
 LIMIT_HALF_WIDTH_FACTOR = 1.25
 CAP_CLIP_FACTOR = 2.5
 P_FLOOR = 0.01
+DEFAULT_INCLUDE_PVALUES = False
+DEFAULT_HIGHLIGHT_SIGNIFICANT = True
 
 
 class Interval(ArbitraryTypesModel):
@@ -155,6 +158,8 @@ class TableModel(ArbitraryTypesModel):
     groups: tuple[ContrastGroup, ...]
     ci_percent: int
     show_stratification: bool = True
+    include_pvalues: bool = DEFAULT_INCLUDE_PVALUES
+    highlight_significant: bool = DEFAULT_HIGHLIGHT_SIGNIFICANT
 
 
 class EstimateCell(ArbitraryTypesModel):
@@ -332,6 +337,7 @@ def build_difference_model(table: pd.DataFrame, split_order: Sequence[tuple[str,
         split_order=split_order,
         make_group=difference_group,
         show_stratification=True,
+        include_pvalues=False,
     )
 
 
@@ -341,6 +347,8 @@ def build_model(
     split_order: Sequence[tuple[str, float]],
     make_group: Callable[[pd.DataFrame, Sequence[tuple[str, float]], str], ContrastGroup],
     show_stratification: bool,
+    include_pvalues: bool = DEFAULT_INCLUDE_PVALUES,
+    highlight_significant: bool = DEFAULT_HIGHLIGHT_SIGNIFICANT,
 ) -> TableModel:
     contrasts = unique_strings(table["contrast"])
     multi_contrast = len(contrasts) > 1
@@ -358,6 +366,8 @@ def build_model(
         groups=groups,
         ci_percent=ci_percent,
         show_stratification=show_stratification,
+        include_pvalues=include_pvalues,
+        highlight_significant=highlight_significant,
     )
 
 
@@ -570,6 +580,7 @@ def cell_for_row(row: SubgroupRow, key: str) -> EstimateCell | None:
 
 def build_layout(model: TableModel) -> TableLayout:
     rows = [row for group in model.groups for row in group.rows]
+    show_pvalues = model.include_pvalues
     patients_width = max(
         text_width(PATIENTS_HEADER, HEADER_FONT_SIZE, "bold"),
         widest((row.patients for row in rows), TEXT_FONT_SIZE),
@@ -606,19 +617,22 @@ def build_layout(model: TableModel) -> TableLayout:
             [text_width(ci_header, HEADER_FONT_SIZE, "bold")]
             + [text_width(cell.bounds, TEXT_FONT_SIZE) for cell in cells]
         )
-        pvalue_width = max(
-            [text_width(P_HEADER, HEADER_FONT_SIZE, "bold")]
-            + [text_width(cell.pvalue, TEXT_FONT_SIZE, "bold") for cell in cells]
-        )
         delta = Span(left=cursor, right=cursor + delta_width)
         cursor = delta.right + INNER_GAP_INCHES
         bounds = Span(left=cursor, right=cursor + bounds_width)
         cursor = bounds.right + INNER_GAP_INCHES
-        pvalue = Span(left=cursor, right=cursor + pvalue_width)
-        cursor = pvalue.right + TEXT_GAP_INCHES
+        if show_pvalues:
+            pvalue_width = max(
+                [text_width(P_HEADER, HEADER_FONT_SIZE, "bold")]
+                + [text_width(cell.pvalue, TEXT_FONT_SIZE) for cell in cells]
+            )
+            pvalue = Span(left=cursor, right=cursor + pvalue_width)
+            cursor = pvalue.right + TEXT_GAP_INCHES
+        else:
+            pvalue = Span(left=cursor, right=cursor)
         # The estimator title is centred over the whole block, so the forest widens to fit it.
         title_width = text_width(block.title, PARENT_FONT_SIZE, "bold")
-        filled = pvalue.right - delta.left + TEXT_GAP_INCHES
+        filled = (pvalue.right if show_pvalues else bounds.right) - delta.left + TEXT_GAP_INCHES
         forest_width = max(FOREST_WIDTH_INCHES, title_width - filled)
         forest = Span(left=cursor, right=cursor + forest_width)
         cursor = forest.right + BLOCK_GAP_INCHES
@@ -735,8 +749,13 @@ def draw_header(canvas, model: TableModel, layout: TableLayout, vertical: Vertic
                    size=PARENT_FONT_SIZE, color=INK, weight="bold")
         draw_line(canvas, columns.span.left, columns.span.right,
                   vertical.header_top + HEADER_PARENT_INCHES, INK, 0.5)
-        for span, text in ((columns.delta, AXIS_LABELS[columns.block.kind]), (columns.bounds, ci_header),
-                           (columns.pvalue, P_HEADER)):
+        header_columns = (
+            (columns.delta, AXIS_LABELS[columns.block.kind]),
+            (columns.bounds, ci_header),
+        )
+        if model.include_pvalues:
+            header_columns += ((columns.pvalue, P_HEADER),)
+        for span, text in header_columns:
             write_text(canvas, span.center, sub_middle, text,
                        size=HEADER_FONT_SIZE, color=MUTED_INK, weight="bold")
     draw_rule(canvas, layout, vertical.body_top - TOP_PAD_INCHES, INK, 0.7)
@@ -758,7 +777,7 @@ def draw_body(
                        ha="left", size=HEADER_FONT_SIZE, color=INK, weight="bold")
             top += GROUP_TITLE_INCHES
         for row in group.rows:
-            draw_row(canvas, model.blocks, layout, row, top, scales)
+            draw_row(canvas, model, layout, row, top, scales)
             top += ROW_INCHES
     draw_forest_axes(
         canvas,
@@ -794,40 +813,49 @@ def draw_forest_axes(
 
 def draw_row(
     canvas,
-    blocks: Sequence[Block],
+    model: TableModel,
     layout: TableLayout,
     row: SubgroupRow,
     top: float,
     scales: Mapping[str, tuple[float, float]],
 ) -> None:
-    color = OVERALL_COLOR if row.is_overall else INK
-    weight = "bold" if row.is_overall else "normal"
     middle = top + ROW_INCHES / 2
-    if row.is_overall:
-        canvas.add_patch(
-            Rectangle(
-                (layout.left, top),
-                layout.right - layout.left,
-                ROW_INCHES,
-                facecolor=OVERALL_BAND,
-                edgecolor="none",
-                zorder=0,
-            )
-        )
     if layout.group is not None:
-        write_text(canvas, layout.group.left, middle, row.group, ha="left", color=color, weight=weight)
+        write_text(canvas, layout.group.left, middle, row.group, ha="left", color=INK, weight="normal")
     if layout.splits is not None:
-        write_text(canvas, layout.splits.center, middle, row.splits, color=color, weight=weight)
-    write_text(canvas, layout.patients.center, middle, row.patients, color=color, weight=weight)
+        write_text(canvas, layout.splits.center, middle, row.splits, color=INK, weight="normal")
+    write_text(canvas, layout.patients.center, middle, row.patients, color=INK, weight="normal")
     for columns in layout.blocks:
         interval = row.intervals.get(columns.block.key)
         if interval is None:
             continue
+        significant = is_significant_p_value(interval.pvalue)
+        estimate_weight = "bold" if significant else "normal"
         cell = estimate_cell(interval)
-        write_text(canvas, columns.delta.center, middle, cell.estimate, color=color, weight=weight)
-        write_text(canvas, columns.bounds.center, middle, cell.bounds, color=color, weight=weight)
-        write_text(canvas, columns.pvalue.center, middle, cell.pvalue, color=color, weight="bold")
-        draw_interval(canvas, columns.forest, scales[columns.block.kind], middle, interval, color)
+        if model.highlight_significant and significant:
+            highlight_right = columns.bounds.right
+            if model.include_pvalues:
+                highlight_right = columns.pvalue.right
+            canvas.add_patch(
+                Rectangle(
+                    (columns.delta.left, top),
+                    highlight_right - columns.delta.left,
+                    ROW_INCHES,
+                    facecolor=OVERALL_BAND,
+                    edgecolor="none",
+                    zorder=0,
+                )
+            )
+        write_text(
+            canvas, columns.delta.center, middle, cell.estimate, color=INK, weight=estimate_weight
+        )
+        write_text(
+            canvas, columns.bounds.center, middle, cell.bounds, color=INK, weight=estimate_weight
+        )
+        if model.include_pvalues:
+            p_weight = "bold" if significant else "normal"
+            write_text(canvas, columns.pvalue.center, middle, cell.pvalue, color=INK, weight=p_weight)
+        draw_interval(canvas, columns.forest, scales[columns.block.kind], middle, interval, INK)
 
 
 def draw_interval(

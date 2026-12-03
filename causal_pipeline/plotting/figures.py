@@ -75,6 +75,8 @@ DIAGNOSTIC_LEGEND_SIZE = 19.0
 DIAGNOSTIC_PANEL_LETTER_X_INCHES = 0.42
 P_VALUE_FLOOR = 0.001
 P_VALUE_TABLE_FLOOR = 0.01
+SIGNIFICANCE_ALPHA = 0.05
+SIGNIFICANT_HIGHLIGHT_BAND = "#E9F2F6"
 STATISTIC_SCIENTIFIC_FLOOR = 0.001
 STATISTIC_SCIENTIFIC_CEILING = 1000.0
 PANEL_LETTERS = "abcdefghijklmnopqrstuvwxyz"
@@ -208,6 +210,10 @@ def series_style(index: int) -> SeriesStyle:
         marker=MARKERS[index % len(MARKERS)],
         linestyle=LINE_STYLES[index % len(LINE_STYLES)],
     )
+
+
+def is_significant_p_value(p_value: float) -> bool:
+    return bool(np.isfinite(p_value) and p_value < SIGNIFICANCE_ALPHA)
 
 
 def format_p_value(p_value: float) -> str:
@@ -767,6 +773,9 @@ CALIBRATION_X_LABEL = "Mean Predicted CATE"
 CALIBRATION_Y_LABEL = "Mean Robust Proxy"
 RANKING_X_LABEL = "Top Fraction Ranked by Benefit"
 RANKING_Y_LABEL = "Excess Benefit"
+# Prefix means at small q are single-score noise. The axis follows the curve from this fraction on.
+TOC_BULK_FRACTION = 0.05
+TOC_BULK_LIMIT_MULTIPLE = 2.0
 CALIBRATION_COLUMNS = ("ECETH", "p")
 RANKING_COLUMNS = ("AUTOC", "p")
 ESTIMATOR_ORDER = tuple(ESTIMATOR_LABELS)
@@ -775,6 +784,7 @@ ESTIMATOR_ORDER = tuple(ESTIMATOR_LABELS)
 class EvaluationRow(ArbitraryTypesModel):
     label: str
     values: tuple[str, ...]
+    emphasize: tuple[bool, ...] = ()
 
 
 def estimator_style(estimator_id: str) -> SeriesStyle:
@@ -935,12 +945,13 @@ def calibration_table_rows(
     rows = []
     for estimator_id in estimator_ids:
         item = by_estimator.get(estimator_id)
-        values = (
-            (format_statistic(item.eceth), format_p_value(item.eceth_p_value))
-            if item is not None
-            else ("NA",) * len(CALIBRATION_COLUMNS)
-        )
-        rows.append(EvaluationRow(label=display_estimator(estimator_id), values=values))
+        if item is not None:
+            values = (format_statistic(item.eceth), format_p_value(item.eceth_p_value))
+            emphasize = (False, is_significant_p_value(item.eceth_p_value))
+        else:
+            values = ("NA",) * len(CALIBRATION_COLUMNS)
+            emphasize = (False,) * len(CALIBRATION_COLUMNS)
+        rows.append(EvaluationRow(label=display_estimator(estimator_id), values=values, emphasize=emphasize))
     return rows
 
 
@@ -952,12 +963,13 @@ def ranking_table_rows(
     rows = []
     for estimator_id in estimator_ids:
         item = by_estimator.get(estimator_id)
-        values = (
-            (format_statistic(item.autoc), format_p_value(item.autoc_p_value))
-            if item is not None
-            else ("NA",) * len(RANKING_COLUMNS)
-        )
-        rows.append(EvaluationRow(label=display_estimator(estimator_id), values=values))
+        if item is not None:
+            values = (format_statistic(item.autoc), format_p_value(item.autoc_p_value))
+            emphasize = (False, is_significant_p_value(item.autoc_p_value))
+        else:
+            values = ("NA",) * len(RANKING_COLUMNS)
+            emphasize = (False,) * len(RANKING_COLUMNS)
+        rows.append(EvaluationRow(label=display_estimator(estimator_id), values=values, emphasize=emphasize))
     return rows
 
 
@@ -977,10 +989,40 @@ def draw_metric_table(axis: Axes, headers: Sequence[str], rows: Sequence[Evaluat
     axis.plot([0.0, width], [EVALUATION_ROW_INCHES] * 2,
               color=INK, linewidth=0.6, solid_capstyle="butt")
     for index, row in enumerate(rows):
-        middle = EVALUATION_ROW_INCHES * (index + 1.5)
+        row_top = EVALUATION_ROW_INCHES * (index + 1)
+        middle = row_top + EVALUATION_ROW_INCHES / 2
+        if row.emphasize and any(row.emphasize):
+            axis.add_patch(
+                plt.Rectangle(
+                    (0.0, row_top),
+                    width,
+                    EVALUATION_ROW_INCHES,
+                    facecolor=SIGNIFICANT_HIGHLIGHT_BAND,
+                    edgecolor="none",
+                    zorder=0,
+                )
+            )
         axis.text(0.0, middle, row.label, ha="left", va="center", fontsize=METRIC_TABLE_FONT_SIZE, color=INK)
-        for center, value in zip(EVALUATION_VALUE_CENTERS_INCHES, row.values, strict=True):
-            axis.text(center, middle, value, ha="center", va="center", fontsize=METRIC_TABLE_FONT_SIZE, color=INK)
+        for column_index, (center, value) in enumerate(
+            zip(EVALUATION_VALUE_CENTERS_INCHES, row.values, strict=True)
+        ):
+            weight = (
+                "bold"
+                if row.emphasize
+                and column_index < len(row.emphasize)
+                and row.emphasize[column_index]
+                else "normal"
+            )
+            axis.text(
+                center,
+                middle,
+                value,
+                ha="center",
+                va="center",
+                fontsize=METRIC_TABLE_FONT_SIZE,
+                color=INK,
+                fontweight=weight,
+            )
     bottom = height - 0.01
     axis.plot([0.0, width], [bottom, bottom],
               color=INK, linewidth=0.6, solid_capstyle="butt")
@@ -1039,6 +1081,7 @@ def draw_calibration_axis(axis: Axes, series: Sequence[CalibrationSeries]) -> No
 
 
 def draw_ranking_axis(axis: Axes, series: Sequence[RankingSeries]) -> None:
+    fractions: list[np.ndarray] = []
     values: list[np.ndarray] = []
     for item in series:
         draw_curve(
@@ -1049,9 +1092,10 @@ def draw_ranking_axis(axis: Axes, series: Sequence[RankingSeries]) -> None:
             label="",
             marker="none",
         )
-        values.append(item.toc_value)
+        fractions.append(np.asarray(item.toc_fraction, dtype=float))
+        values.append(np.asarray(item.toc_value, dtype=float))
     add_horizontal_reference(axis, 0.0)
-    lower, upper = padded_limits(np.concatenate(values), include_zero=True)
+    lower, upper = toc_axis_limits(fraction=np.concatenate(fractions), value=np.concatenate(values))
     axis.set_xlim(0.0, 1.0)
     axis.set_ylim(lower, upper)
     ticks = np.linspace(0.0, 1.0, 6)
@@ -1061,6 +1105,31 @@ def draw_ranking_axis(axis: Axes, series: Sequence[RankingSeries]) -> None:
     axis.set_ylabel(RANKING_Y_LABEL)
     style_axis(axis)
     axis.set_title(RANKING_TITLE, pad=5, fontsize=AXIS_LABEL_SIZE, fontweight="bold", color=INK)
+
+
+def toc_axis_limits(fraction: np.ndarray, value: np.ndarray) -> tuple[float, float]:
+    """Y-limits from every curve on the panel, clipped to a multiple of the bulk extreme.
+
+    The bulk is the largest absolute TOC at or after ``TOC_BULK_FRACTION``, pooled across lines.
+    A prefix outside that window stays in the plotted series and is clipped by the axis.
+    """
+    paired_fraction = np.asarray(fraction, dtype=float)
+    paired_value = np.asarray(value, dtype=float)
+    if paired_fraction.shape != paired_value.shape:
+        raise ValueError("TOC fraction and value must have the same shape.")
+    finite = np.isfinite(paired_fraction) & np.isfinite(paired_value)
+    paired_fraction = paired_fraction[finite]
+    paired_value = paired_value[finite]
+    if paired_value.size == 0:
+        raise ValueError("The figure has no finite values to plot.")
+    lower = min(float(np.min(paired_value)), 0.0)
+    upper = max(float(np.max(paired_value)), 0.0)
+    bulk = paired_value[paired_fraction >= TOC_BULK_FRACTION]
+    if bulk.size > 0:
+        clip = TOC_BULK_LIMIT_MULTIPLE * float(np.max(np.abs(bulk)))
+        lower = max(lower, -clip)
+        upper = min(upper, clip)
+    return padded_limits(np.array([lower, upper], dtype=float), include_zero=True)
 
 
 def padded_limits(values: np.ndarray, include_zero: bool) -> tuple[float, float]:

@@ -31,6 +31,7 @@ from causal_pipeline.plotting.balance_figures import (
     love_axes_height,
     plot_covariate_balance,
 )
+from causal_pipeline.core.aliases import alias_label_column
 from causal_pipeline.core.config import JsonValue, OverlapConfig, TreatmentMode
 from causal_pipeline.nuisance.crossfit import cross_fit_nuisances, dataset_groups, learner_random_state
 from causal_pipeline.core.learners import build_learner
@@ -164,10 +165,12 @@ class OverlapPreprocessor:
         overlap: OverlapConfig,
         minimum_folds: int,
         figure_format: str = DEFAULT_FIGURE_FORMAT,
+        alias_dictionary: dict[str, str] | None = None,
     ) -> None:
         self.overlap = overlap
         self.minimum_folds = minimum_folds
         self.figure_format = figure_format
+        self.alias_dictionary = alias_dictionary
 
     def run(
         self,
@@ -236,6 +239,7 @@ class OverlapPreprocessor:
                     / DIAGNOSTICS_DIRNAME
                     / figure_file(COVARIATE_BALANCE_STEM, self.figure_format)
                 ),
+                alias_dictionary=self.alias_dictionary,
             )
             plot_diagnostic_pair(
                 treatment=pooled.treatment_series.to_numpy(),
@@ -249,6 +253,7 @@ class OverlapPreprocessor:
                     / DIAGNOSTICS_DIRNAME
                     / figure_file(PROPENSITY_BALANCE_STEM, self.figure_format)
                 ),
+                alias_dictionary=self.alias_dictionary,
             )
         trimmed_balance = None
         reduced = partitions
@@ -642,6 +647,7 @@ def plot_diagnostic_pair(
     balance: pd.DataFrame,
     save_path: str,
     max_covariates: int = DEFAULT_MAX_COVARIATES,
+    alias_dictionary: dict[str, str] | None = None,
 ) -> None:
     with publication_style():
         figure = compose_diagnostic_pair(
@@ -652,6 +658,7 @@ def plot_diagnostic_pair(
             control_value=control_value,
             balance=balance,
             max_covariates=max_covariates,
+            alias_dictionary=alias_dictionary,
         )
         save_figure(save_path, figure)
         plt.close(figure)
@@ -707,9 +714,11 @@ def compose_diagnostic_pair(
     control_value: JsonValue,
     balance: pd.DataFrame,
     max_covariates: int = DEFAULT_MAX_COVARIATES,
+    alias_dictionary: dict[str, str] | None = None,
 ) -> Figure:
     """Propensity overlap on the left and covariate balance on the right, both on a shared baseline."""
-    panels = balance_panels(balance, max_covariates=max_covariates)
+    labeled = alias_label_column(balance, "covariate", alias_dictionary)
+    panels = balance_panels(labeled, max_covariates=max_covariates)
     overlap_count = overlap_panel_count(treatment_mode=treatment_mode, treatment_values=treatment_values)
     overlap_heights = [OVERLAP_AXES_HEIGHT_INCHES] * overlap_count
     balance_heights = [love_axes_height(frame) for _, frame in panels]

@@ -54,6 +54,7 @@ from causal_pipeline.plotting.figures import (
     widest,
     write_text,
 )
+from causal_pipeline.core.aliases import resolve_alias
 from causal_pipeline.core.config import ArbitraryTypesModel
 from causal_pipeline.subgroup import ABOVE_CUTOFF_RULE, OVERALL_LABEL
 from causal_pipeline.core.utils import DEFAULT_FIGURE_FORMAT, figure_file, save_figure
@@ -223,11 +224,16 @@ def plot_subgroup_overall_table(
     table: pd.DataFrame,
     split_order: Sequence[tuple[str, float]],
     save_path: str,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     """Write the population figure: one ATE block per estimator, no stratification columns."""
     if table.empty:
         return
-    model = build_overall_model(table=table, split_order=split_order)
+    model = build_overall_model(
+        table=table,
+        split_order=split_order,
+        alias_dictionary=alias_dictionary,
+    )
     if not any(group.rows for group in model.groups):
         return
     _save_model(model, save_path)
@@ -237,11 +243,16 @@ def plot_subgroup_splits_table(
     table: pd.DataFrame,
     split_order: Sequence[tuple[str, float]],
     save_path: str,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     """Write the subgroup figure: one ATE Δ block per estimator, no population row."""
     if table.empty:
         return
-    model = build_table_model(table=table, split_order=split_order)
+    model = build_table_model(
+        table=table,
+        split_order=split_order,
+        alias_dictionary=alias_dictionary,
+    )
     if not any(group.rows for group in model.groups):
         return
     _save_model(model, save_path)
@@ -251,11 +262,16 @@ def plot_subgroup_differences_table(
     table: pd.DataFrame,
     split_order: Sequence[tuple[str, float]],
     save_path: str,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     """Write the difference figure: split difference first, then group difference."""
     if table.empty:
         return
-    model = build_difference_model(table=table, split_order=split_order)
+    model = build_difference_model(
+        table=table,
+        split_order=split_order,
+        alias_dictionary=alias_dictionary,
+    )
     if not any(group.rows for group in model.groups):
         return
     _save_model(model, save_path)
@@ -266,17 +282,27 @@ def write_subgroup_figures(
     split_order: Sequence[tuple[str, float]],
     output_dir: str | Path,
     figure_format: str = DEFAULT_FIGURE_FORMAT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     """Write the population ATE, subgroup ATE Δ, and unadjusted difference images into ``output_dir``."""
     output = Path(output_dir)
     plot_subgroup_overall_table(
-        table, split_order, str(output / figure_file(SUBGROUP_OVERALL_STEM, figure_format))
+        table,
+        split_order,
+        str(output / figure_file(SUBGROUP_OVERALL_STEM, figure_format)),
+        alias_dictionary=alias_dictionary,
     )
     plot_subgroup_splits_table(
-        table, split_order, str(output / figure_file(SUBGROUP_SPLITS_STEM, figure_format))
+        table,
+        split_order,
+        str(output / figure_file(SUBGROUP_SPLITS_STEM, figure_format)),
+        alias_dictionary=alias_dictionary,
     )
     plot_subgroup_differences_table(
-        table, split_order, str(output / figure_file(SUBGROUP_DIFFERENCES_STEM, figure_format))
+        table,
+        split_order,
+        str(output / figure_file(SUBGROUP_DIFFERENCES_STEM, figure_format)),
+        alias_dictionary=alias_dictionary,
     )
 
 
@@ -310,27 +336,41 @@ def difference_blocks() -> tuple[Block, ...]:
     )
 
 
-def build_overall_model(table: pd.DataFrame, split_order: Sequence[tuple[str, float]]) -> TableModel:
+def build_overall_model(
+    table: pd.DataFrame,
+    split_order: Sequence[tuple[str, float]],
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> TableModel:
     return build_model(
         table=table,
         blocks=estimate_blocks(table, kind=OVERALL_ATE_KIND),
         split_order=split_order,
         make_group=overall_group,
         show_stratification=False,
+        alias_dictionary=alias_dictionary,
     )
 
 
-def build_table_model(table: pd.DataFrame, split_order: Sequence[tuple[str, float]]) -> TableModel:
+def build_table_model(
+    table: pd.DataFrame,
+    split_order: Sequence[tuple[str, float]],
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> TableModel:
     return build_model(
         table=table,
         blocks=estimate_blocks(table),
         split_order=split_order,
         make_group=contrast_group,
         show_stratification=True,
+        alias_dictionary=alias_dictionary,
     )
 
 
-def build_difference_model(table: pd.DataFrame, split_order: Sequence[tuple[str, float]]) -> TableModel:
+def build_difference_model(
+    table: pd.DataFrame,
+    split_order: Sequence[tuple[str, float]],
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> TableModel:
     return build_model(
         table=table,
         blocks=difference_blocks(),
@@ -338,6 +378,7 @@ def build_difference_model(table: pd.DataFrame, split_order: Sequence[tuple[str,
         make_group=difference_group,
         show_stratification=True,
         include_pvalues=False,
+        alias_dictionary=alias_dictionary,
     )
 
 
@@ -345,10 +386,14 @@ def build_model(
     table: pd.DataFrame,
     blocks: tuple[Block, ...],
     split_order: Sequence[tuple[str, float]],
-    make_group: Callable[[pd.DataFrame, Sequence[tuple[str, float]], str], ContrastGroup],
+    make_group: Callable[
+        [pd.DataFrame, Sequence[tuple[str, float]], str, Mapping[str, str] | None],
+        ContrastGroup,
+    ],
     show_stratification: bool,
     include_pvalues: bool = DEFAULT_INCLUDE_PVALUES,
     highlight_significant: bool = DEFAULT_HIGHLIGHT_SIGNIFICANT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> TableModel:
     contrasts = unique_strings(table["contrast"])
     multi_contrast = len(contrasts) > 1
@@ -357,6 +402,7 @@ def build_model(
             table.loc[table["contrast"].astype(str) == contrast],
             split_order,
             display_contrast(contrast) if multi_contrast else "",
+            alias_dictionary,
         )
         for contrast in contrasts
     )
@@ -371,29 +417,47 @@ def build_model(
     )
 
 
-def overall_group(frame: pd.DataFrame, split_order: Sequence[tuple[str, float]], title: str) -> ContrastGroup:
+def overall_group(
+    frame: pd.DataFrame,
+    split_order: Sequence[tuple[str, float]],
+    title: str,
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> ContrastGroup:
     """Population row only. Patient count still comes from any split of the same sample."""
     overall = overall_row(frame, overall_patients(frame, split_order))
     rows = (overall,) if overall is not None else ()
     return ContrastGroup(title=title, rows=rows)
 
 
-def contrast_group(frame: pd.DataFrame, split_order: Sequence[tuple[str, float]], title: str) -> ContrastGroup:
+def contrast_group(
+    frame: pd.DataFrame,
+    split_order: Sequence[tuple[str, float]],
+    title: str,
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> ContrastGroup:
     """Subgroup rows only. The population estimate is a separate figure."""
     split_rows = [
         row
         for column, cutoff in split_order
-        if (row := split_row(frame, column, cutoff)) is not None
+        if (row := split_row(frame, column, cutoff, alias_dictionary=alias_dictionary)) is not None
     ]
     return ContrastGroup(title=title, rows=tuple(split_rows))
 
 
-def difference_group(frame: pd.DataFrame, split_order: Sequence[tuple[str, float]], title: str) -> ContrastGroup:
+def difference_group(
+    frame: pd.DataFrame,
+    split_order: Sequence[tuple[str, float]],
+    title: str,
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> ContrastGroup:
     """Split rows only. The difference blocks have no overall row."""
     rows = [
         row
         for column, cutoff in split_order
-        if (row := difference_row(frame, column, cutoff)) is not None
+        if (
+            row := difference_row(frame, column, cutoff, alias_dictionary=alias_dictionary)
+        )
+        is not None
     ]
     return ContrastGroup(title=title, rows=tuple(rows))
 
@@ -426,14 +490,19 @@ def overall_row(frame: pd.DataFrame, patients: int | None) -> SubgroupRow | None
     )
 
 
-def split_row(frame: pd.DataFrame, column: str, cutoff: float) -> SubgroupRow | None:
+def split_row(
+    frame: pd.DataFrame,
+    column: str,
+    cutoff: float,
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> SubgroupRow | None:
     matches = matching_split_records(frame, column, cutoff)
     if matches.empty:
         return None
     records = one_record_per_estimator(matches)
     first = next(iter(records.values()))
     return SubgroupRow(
-        group=column,
+        group=resolve_alias(column, alias_dictionary),
         splits=split_text(
             cutoff=cutoff,
             above_rule=str(first["above_rule"]),
@@ -445,7 +514,12 @@ def split_row(frame: pd.DataFrame, column: str, cutoff: float) -> SubgroupRow | 
     )
 
 
-def difference_row(frame: pd.DataFrame, column: str, cutoff: float) -> SubgroupRow | None:
+def difference_row(
+    frame: pd.DataFrame,
+    column: str,
+    cutoff: float,
+    alias_dictionary: Mapping[str, str] | None = None,
+) -> SubgroupRow | None:
     """Split and group differences do not depend on the estimator, so one shared row per split."""
     matches = matching_split_records(frame, column, cutoff)
     if matches.empty:
@@ -454,7 +528,7 @@ def difference_row(frame: pd.DataFrame, column: str, cutoff: float) -> SubgroupR
     check_shared_differences(records)
     first = records[0]
     return SubgroupRow(
-        group=column,
+        group=resolve_alias(column, alias_dictionary),
         splits=split_text(
             cutoff=cutoff,
             above_rule=str(first["above_rule"]),

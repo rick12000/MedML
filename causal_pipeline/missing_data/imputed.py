@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from causal_pipeline.core.aliases import alias_label_column
 from causal_pipeline.plotting.balance_figures import COVARIATE_BALANCE_STEM, plot_covariate_balance
 from causal_pipeline.estimation.cate import mean_cate_table
 from causal_pipeline.core.config import DEFAULT_ATE_CONFIDENCE_LEVEL, ArbitraryTypesModel, PipelineConfig
@@ -119,6 +120,7 @@ def write_pooled_subgroups(
             split_order=[(split.column, split.cutoff) for split in splits],
             output_dir=results.root / "ate",
             figure_format=config.figure_format,
+            alias_dictionary=config.alias_dictionary,
         )
 
 
@@ -284,7 +286,10 @@ def write_pooled_balance(
         keys = [column for column in ("covariate", "arm_a", "arm_b") if column in balance_tables[0].columns]
         values = [column for column in balance_tables[0].columns if column not in keys]
         pooled_balance = pool_point_columns(frames=balance_tables, keys=keys, values=values)
-        results.write_dataframe("diagnostics/covariate_balance.csv", pooled_balance)
+        results.write_dataframe(
+            "diagnostics/covariate_balance.csv",
+            alias_label_column(pooled_balance, "covariate", config.alias_dictionary),
+        )
         plot_covariate_balance(
             balance=pooled_balance,
             save_path=str(
@@ -292,6 +297,7 @@ def write_pooled_balance(
                 / DIAGNOSTICS_DIRNAME
                 / figure_file(COVARIATE_BALANCE_STEM, config.figure_format)
             ),
+            alias_dictionary=config.alias_dictionary,
         )
     overlap_paths = [
         run.results_root / DIAGNOSTICS_DIRNAME / f"{PROPENSITY_OVERLAP_STEM}.csv"
@@ -338,6 +344,7 @@ def write_pooled_balance(
                 / DIAGNOSTICS_DIRNAME
                 / figure_file(PROPENSITY_BALANCE_STEM, config.figure_format)
             ),
+            alias_dictionary=config.alias_dictionary,
         )
 
 

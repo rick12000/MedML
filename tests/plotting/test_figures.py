@@ -226,7 +226,7 @@ def test_evaluation_figure_puts_calibration_and_ranking_side_by_side(test_output
         )
     )
     figure = compose_evaluation_figure(calibration=calibration, ranking=ranking)
-    assert len(figure.axes) == 4
+    assert len(figure.axes) == 3
     assert all(axis.get_legend() is None for axis in figure.axes)
     assert figure.legends
     zero_lines = [
@@ -241,8 +241,9 @@ def test_evaluation_figure_puts_calibration_and_ranking_side_by_side(test_output
         "T-learner",
         "Causal forest",
         "Estimator",
-        "ECETH",
-        "AUTOC",
+        "ECETH (p)",
+        "AUTOC (p)",
+        "Summary Statistics",
         "(a)",
         "(b)",
         "Calibration",

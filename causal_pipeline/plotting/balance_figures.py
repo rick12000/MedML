@@ -15,12 +15,15 @@ gaps match the joint propensity figure.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from causal_pipeline.core.aliases import alias_label_column
 from causal_pipeline.plotting.figures import (
     DIAGNOSTIC_LEGEND_BAND_INCHES,
     DIAGNOSTIC_LEGEND_SIZE,
@@ -82,9 +85,14 @@ def plot_covariate_balance(
     balance: pd.DataFrame,
     save_path: str,
     max_covariates: int = DEFAULT_MAX_COVARIATES,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     with publication_style():
-        figure = compose_covariate_balance(balance, max_covariates=max_covariates)
+        figure = compose_covariate_balance(
+            balance,
+            max_covariates=max_covariates,
+            alias_dictionary=alias_dictionary,
+        )
         save_figure(save_path, figure)
         plt.close(figure)
 
@@ -92,10 +100,12 @@ def plot_covariate_balance(
 def compose_covariate_balance(
     balance: pd.DataFrame,
     max_covariates: int = DEFAULT_MAX_COVARIATES,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> Figure:
     if max_covariates < 1:
         raise ValueError("max_covariates must be at least 1.")
-    panels = balance_panels(balance, max_covariates=max_covariates)
+    labeled = alias_label_column(balance, "covariate", alias_dictionary)
+    panels = balance_panels(labeled, max_covariates=max_covariates)
     with publication_style():
         label_width = max(
             widest(frame["covariate"].astype(str).tolist(), DIAGNOSTIC_TICK_SIZE) for _, frame in panels

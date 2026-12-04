@@ -104,6 +104,16 @@ def _two_estimator_table() -> pd.DataFrame:
     return pd.concat(tables, ignore_index=True)
 
 
+def test_subgroup_row_label_uses_alias_dictionary() -> None:
+    table = _two_estimator_table()
+    model = build_table_model(
+        table=table,
+        split_order=[("age", 60.0)],
+        alias_dictionary={"age": "Age (y)"},
+    )
+    assert model.groups[0].rows[0].group == "Age (y)"
+
+
 def test_default_table_model_omits_p_value_columns() -> None:
     table = _two_estimator_table()
     model = build_table_model(table=table, split_order=[("age", 60.0)])

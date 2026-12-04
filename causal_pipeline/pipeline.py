@@ -247,6 +247,7 @@ class IndependentFit(ArbitraryTypesModel):
     outcome_learners: tuple[BaseEstimator, ...]
     evaluator: CATEEvaluator | None
     figure_format: str = "png"
+    alias_dictionary: dict[str, str] | None = None
     held_out: CausalDataset | None = None
     held_out_positions: np.ndarray | None = None
 
@@ -397,6 +398,7 @@ def execute_independent_fit(job: IndependentFit) -> IndependentFitResult:
             propensity_learner=job.propensity_learner,
             outcome_learners=list(job.outcome_learners),
             figure_format=job.figure_format,
+            alias_dictionary=job.alias_dictionary,
         )
         return IndependentFitResult(
             kind=job.kind,
@@ -517,6 +519,7 @@ def independent_fit_jobs(
     evaluator: CATEEvaluator | None,
     parallel: bool,
     figure_format: str = "png",
+    alias_dictionary: dict[str, str] | None = None,
 ) -> list[IndependentFit]:
     fold_widths = [cate_map_width(spec=spec, parallel=parallel, n_folds=cate_folds) for _, spec in cate_runs]
     n_tasks = len(ate_runs) + sum(fold_widths)
@@ -564,6 +567,7 @@ def independent_fit_jobs(
                 ),
                 evaluator=None,
                 figure_format=figure_format,
+                alias_dictionary=alias_dictionary,
             )
         )
     for estimator_id, spec in ate_runs:
@@ -773,6 +777,7 @@ class CausalPipeline:
             overlap=config.overlap,
             minimum_folds=minimum_groups_for_crossfit(config),
             figure_format=config.figure_format,
+            alias_dictionary=config.alias_dictionary,
         )
         if sensitivity_analyzer is not None:
             self.sensitivity_analyzer = sensitivity_analyzer
@@ -1025,6 +1030,7 @@ class CausalPipeline:
             evaluator=self.evaluator if score_cate else None,
             parallel=parallel,
             figure_format=self.config.figure_format,
+            alias_dictionary=self.config.alias_dictionary,
         )
         logger.debug("Dispatching %s independent fit jobs", len(jobs))
         pieces = run_map(
@@ -1329,12 +1335,15 @@ class CausalPipeline:
                 for estimator_id, model in ate_models.items()
             ]
             df_subgroups = pd.concat(df_tables, ignore_index=True)
+            # The split column stays the code name. Later tables join on it.
+            # Figures apply alias_dictionary when they draw the row label.
             results.write_dataframe("ate/subgroup_splits.csv", df_subgroups)
             write_subgroup_figures(
                 table=df_subgroups,
                 split_order=[(split.column, split.cutoff) for split in splits],
                 output_dir=results.root / "ate",
                 figure_format=self.config.figure_format,
+                alias_dictionary=self.config.alias_dictionary,
             )
             logger.info("...Finished estimating pre-specified subgroup splits")
         return df_subgroups
@@ -1456,6 +1465,7 @@ class CausalPipeline:
                 test=test,
                 test_scores=df_test_scores,
                 save_path=str(slice_dir / figure_file(POLICY_TREE_STEM, self.config.figure_format)),
+                alias_dictionary=self.config.alias_dictionary,
             )
         logger.info("Saved policy slice tables and figures under %s", results.root / "policy")
 

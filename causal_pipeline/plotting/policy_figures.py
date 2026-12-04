@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -13,6 +15,7 @@ from matplotlib.axes import Axes
 from matplotlib.patches import FancyBboxPatch
 from sklearn.tree import DecisionTreeRegressor, _tree
 
+from causal_pipeline.core.aliases import resolve_alias
 from causal_pipeline.core.config import ArbitraryTypesModel, JsonValue
 from causal_pipeline.core.data import CausalDataset
 from causal_pipeline.plotting.figures import INK, PUBLICATION_RC, REFERENCE_COLOR
@@ -72,6 +75,7 @@ def save_policy_slice_figure(
     test: CausalDataset,
     test_scores: pd.DataFrame,
     save_path: str,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     """One fitted tree. Structure and decisions come from estimation; Δ is held-out test only."""
     if not policy_supports_tree_figure(policy):
@@ -82,6 +86,7 @@ def save_policy_slice_figure(
         train_scores=train_scores,
         test=test,
         test_scores=test_scores,
+        alias_dictionary=alias_dictionary,
     )
     if not nodes:
         return
@@ -97,6 +102,7 @@ def build_tree_nodes(
     train_scores: pd.DataFrame,
     test: CausalDataset,
     test_scores: pd.DataFrame,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> list[DrawnNode]:
     """Collect every node with its train/test masks and decision, using each method's own tree."""
     if policy.method in {"exact_policy_welfare", "exact_policy_capital"}:
@@ -109,6 +115,7 @@ def build_tree_nodes(
             train_features=estimation.X_effect_modifiers,
             test_features=test.X_effect_modifiers,
             dataset=estimation,
+            alias_dictionary=alias_dictionary,
         )
     else:
         sklearn_model = sklearn_policy_tree(policy)
@@ -122,6 +129,7 @@ def build_tree_nodes(
             train_scores=train_scores,
             dataset=estimation,
             policy=policy,
+            alias_dictionary=alias_dictionary,
         )
     return assemble_nodes(
         specs=specs,
@@ -163,6 +171,7 @@ def sklearn_tree_specs(
     train_scores: pd.DataFrame,
     dataset: CausalDataset,
     policy: FittedPolicy,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> list[NodeSpec]:
     sklearn_tree = tree.tree_
     train_path = tree.decision_path(train_features).toarray().astype(bool)
@@ -179,7 +188,10 @@ def sklearn_tree_specs(
             children = None
             branch_labels = None
         else:
-            feature = feature_names[int(sklearn_tree.feature[node_id])]
+            feature = resolve_alias(
+                feature_names[int(sklearn_tree.feature[node_id])],
+                alias_dictionary,
+            )
             threshold = format(float(sklearn_tree.threshold[node_id]), ".4g")
             header = f"{feature} ≤ {threshold}"
             children = (str(sklearn_tree.children_left[node_id]), str(sklearn_tree.children_right[node_id]))
@@ -225,6 +237,7 @@ def exact_tree_specs(
     train_features: pd.DataFrame,
     test_features: pd.DataFrame,
     dataset: CausalDataset,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> list[NodeSpec]:
     train_matrix = np.asarray(train_features.to_numpy(), dtype=float)
     test_matrix = np.asarray(test_features.to_numpy(), dtype=float)
@@ -266,7 +279,7 @@ def exact_tree_specs(
             raise RuntimeError("Internal policy node is missing its split.")
         if current.left is None or current.right is None:
             raise RuntimeError("Internal policy node is missing a child.")
-        feature = feature_names[current.feature_index]
+        feature = resolve_alias(feature_names[current.feature_index], alias_dictionary)
         header = f"{feature} ≤ {format(current.threshold, '.4g')}"
         decision = _majority_policy_decision(
             actions=assigned_actions,

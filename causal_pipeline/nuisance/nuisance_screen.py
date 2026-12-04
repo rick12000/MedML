@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 
 import matplotlib
@@ -19,6 +20,7 @@ from sklearn.metrics import brier_score_loss, mean_squared_error, r2_score
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
 from xgboost import XGBClassifier, XGBRegressor
 
+from causal_pipeline.core.aliases import alias_axis_names, alias_label_column, resolve_alias
 from causal_pipeline.core.config import (
     ArbitraryTypesModel,
     NuisanceScreenConfig,
@@ -72,6 +74,7 @@ def run_nuisance_screen(
     propensity_learner: BaseEstimator,
     outcome_learners: list[BaseEstimator],
     figure_format: str = DEFAULT_FIGURE_FORMAT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     """Fit configured nuisances on an internal split of the estimation sample."""
     logger.info("Running nuisance learner screens...")
@@ -84,6 +87,7 @@ def run_nuisance_screen(
         variables=correlation_variables(dataset),
         destination=root / "correlation",
         figure_format=figure_format,
+        alias_dictionary=alias_dictionary,
     )
     split = screen_split(
         frame=screen_frame(dataset),
@@ -106,6 +110,7 @@ def run_nuisance_screen(
         column_drop_top_features=screen.column_drop_top_features,
         destination=root / "propensity" / learner_directory_name(propensity_learner),
         figure_format=figure_format,
+        alias_dictionary=alias_dictionary,
     )]
     outcome_frame = outcome_design(
         covariates=covariates,
@@ -130,6 +135,7 @@ def run_nuisance_screen(
             column_drop_top_features=screen.column_drop_top_features,
             destination=root / "outcome" / directory_name,
             figure_format=figure_format,
+            alias_dictionary=alias_dictionary,
         ))
     write_dataframe(root / "nuisance_performance_summary.csv", pd.DataFrame(summary_rows))
     logger.info("Wrote nuisance screens under %s", root)
@@ -271,8 +277,9 @@ def write_correlation(
     variables: pd.DataFrame,
     destination: Path,
     figure_format: str = DEFAULT_FIGURE_FORMAT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
-    matrix = correlation_matrix(variables)
+    matrix = alias_axis_names(correlation_matrix(variables), alias_dictionary)
     write_dataframe(destination / "correlation.csv", correlation_export(matrix))
     figure = plot_correlation(matrix)
     save_figure(destination / figure_file("correlation", figure_format), figure)
@@ -394,6 +401,7 @@ def fit_role(
     column_drop_top_features: int,
     destination: Path,
     figure_format: str = DEFAULT_FIGURE_FORMAT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     train_features = split.train.loc[:, feature_columns]
     validation_features = split.validation.loc[:, feature_columns]
@@ -424,6 +432,7 @@ def fit_role(
         column_drop_repeats=column_drop_repeats,
         column_drop_top_features=column_drop_top_features,
         figure_format=figure_format,
+        alias_dictionary=alias_dictionary,
     )
     return performance_summary_row(
         role=role,
@@ -540,6 +549,7 @@ def write_model_screen(
     column_drop_repeats: int,
     column_drop_top_features: int,
     figure_format: str = DEFAULT_FIGURE_FORMAT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     del role
     score = validation_score(
@@ -559,9 +569,10 @@ def write_model_screen(
         importance = pd.DataFrame(
             {"feature": list(features.columns), "gain_importance": model.feature_importances_}
         )
+        labeled_importance = alias_label_column(importance, "feature", alias_dictionary)
         write_dataframe(
             destination / "gain_importance.csv",
-            importance.sort_values("gain_importance", ascending=False),
+            labeled_importance.sort_values("gain_importance", ascending=False),
         )
     write_shap(
         model=model,
@@ -569,6 +580,7 @@ def write_model_screen(
         destination=destination,
         random_state=random_state,
         figure_format=figure_format,
+        alias_dictionary=alias_dictionary,
     )
     write_column_drop_importance(
         learner=learner,
@@ -583,6 +595,7 @@ def write_model_screen(
         destination=destination,
         random_state=random_state,
         figure_format=figure_format,
+        alias_dictionary=alias_dictionary,
     )
 
 
@@ -690,6 +703,7 @@ def write_column_drop_importance(
     destination: Path,
     random_state: int,
     figure_format: str = DEFAULT_FIGURE_FORMAT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     table = column_drop_importance_table(
         learner=learner,
@@ -704,7 +718,11 @@ def write_column_drop_importance(
     )
     metric_name = performance_drop_metric_name(classification=classification)
     mean_column = f"mean_{metric_name}_drop"
-    ranked = table.sort_values(mean_column, ascending=False)
+    ranked = alias_label_column(
+        table.sort_values(mean_column, ascending=False),
+        "feature",
+        alias_dictionary,
+    )
     write_dataframe(destination / "column_drop_importance.csv", ranked)
     plot_column_drop_importance(
         table=ranked,
@@ -749,15 +767,19 @@ def write_shap(
     destination: Path,
     random_state: int,
     figure_format: str = DEFAULT_FIGURE_FORMAT,
+    alias_dictionary: Mapping[str, str] | None = None,
 ) -> None:
     sample = features.sample(n=min(SHAP_ROW_LIMIT, len(features)), random_state=random_state)
     values = shap_matrix(model=model, sample=sample)
-    table = pd.DataFrame(values, columns=list(sample.columns))
+    labels = [resolve_alias(str(column), alias_dictionary) for column in sample.columns]
+    table = pd.DataFrame(values, columns=labels)
+    display_sample = sample.copy()
+    display_sample.columns = labels
     write_dataframe(destination / "shap_values.csv", table)
-    shap.summary_plot(values, sample, show=False)
+    shap.summary_plot(values, display_sample, show=False)
     save_figure(destination / figure_file("shap_summary", figure_format), plt.gcf())
     plt.close("all")
-    shap.summary_plot(values, sample, plot_type="bar", show=False)
+    shap.summary_plot(values, display_sample, plot_type="bar", show=False)
     save_figure(destination / figure_file("shap_bar", figure_format), plt.gcf())
     plt.close("all")
 

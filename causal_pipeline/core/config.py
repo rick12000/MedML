@@ -501,6 +501,13 @@ class PipelineConfig(BaseModel):
     tune_estimators: bool = DEFAULT_TUNE_ESTIMATORS
     parallel: bool = DEFAULT_PARALLEL
     figure_format: Literal["png", "pdf"] = "png"
+    alias_dictionary: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Optional map from code variable names to publication labels. "
+            "Applied only when writing final tables, CSVs, and figures."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_pipeline_contract(self) -> PipelineConfig:

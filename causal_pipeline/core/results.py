@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from causal_pipeline.core.aliases import alias_label_column
 from causal_pipeline.core.config import PipelineConfig
 from causal_pipeline.core.data import DataPartitions
 from causal_pipeline.diagnostics import DiagnosticResult
@@ -38,12 +39,20 @@ class ResultStore:
         if not diagnostics.covariate_balance.empty:
             persist_dataframe(
                 diag_dir / "covariate_balance.csv",
-                diagnostics.covariate_balance,
+                alias_label_column(
+                    diagnostics.covariate_balance,
+                    "covariate",
+                    self.config.alias_dictionary,
+                ),
             )
         if diagnostics.covariate_balance_trimmed is not None:
             persist_dataframe(
                 diag_dir / "covariate_balance_trimmed.csv",
-                diagnostics.covariate_balance_trimmed,
+                alias_label_column(
+                    diagnostics.covariate_balance_trimmed,
+                    "covariate",
+                    self.config.alias_dictionary,
+                ),
             )
         if not diagnostics.overlap_counts.empty:
             persist_dataframe(diag_dir / "overlap_counts.csv", diagnostics.overlap_counts)

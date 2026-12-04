@@ -775,16 +775,16 @@ EVALUATION_PANEL_WIDTH_INCHES = 2.7
 EVALUATION_PLOT_WIDTH_INCHES = 1.6
 EVALUATION_PLOT_LEFT_INCHES = 0.95
 EVALUATION_PANEL_GAP_INCHES = 0.2
-EVALUATION_WIDTH_INCHES = 2 * EVALUATION_PANEL_WIDTH_INCHES + EVALUATION_PANEL_GAP_INCHES
 EVALUATION_RIGHT_PANEL_X_INCHES = EVALUATION_PANEL_WIDTH_INCHES + EVALUATION_PANEL_GAP_INCHES
+EVALUATION_CHARTS_WIDTH_INCHES = EVALUATION_RIGHT_PANEL_X_INCHES + EVALUATION_PLOT_LEFT_INCHES + EVALUATION_PLOT_WIDTH_INCHES
 EVALUATION_LABEL_X_INCHES = 0.5
 EVALUATION_LETTER_X_INCHES = 0.7
 EVALUATION_TITLE_INCHES = 0.24
 EVALUATION_PLOT_HEIGHT_INCHES = 1.5
 EVALUATION_TICK_BAND_INCHES = 0.46
-EVALUATION_TABLE_GAP_INCHES = 0.04
+EVALUATION_SUMMARY_GAP_INCHES = 0.45
 EVALUATION_ROW_INCHES = 0.2
-EVALUATION_VALUE_CENTERS_INCHES = (1.08, 1.45)
+EVALUATION_CELL_PAD_INCHES = 0.09
 EVALUATION_LEGEND_COLUMNS = 4
 EVALUATION_LEGEND_TOP_INCHES = 0.04
 EVALUATION_LEGEND_ROW_INCHES = 0.19
@@ -803,8 +803,9 @@ RANKING_Y_LABEL = "Excess Benefit"
 # Prefix means at small q are single-score noise. The axis follows the curve from this fraction on.
 TOC_BULK_FRACTION = 0.05
 TOC_BULK_LIMIT_MULTIPLE = 2.0
-CALIBRATION_COLUMNS = ("ECETH", "p")
-RANKING_COLUMNS = ("AUTOC", "p")
+SUMMARY_TITLE = "Summary Statistics"
+SUMMARY_LABEL_HEADER = "Estimator"
+SUMMARY_COLUMNS = ("ECETH (p)", "AUTOC (p)")
 ESTIMATOR_ORDER = tuple(ESTIMATOR_LABELS)
 
 
@@ -849,7 +850,7 @@ def compose_evaluation_figure(
     calibration: Sequence[CalibrationSeries],
     ranking: Sequence[RankingSeries],
 ) -> Figure:
-    """Calibration and targeting curves side by side, each with its own compact table."""
+    """Calibration and targeting curves side by side, with one summary table to their right."""
     if not calibration or not ranking:
         raise ValueError("An evaluation figure needs calibration and ranking series.")
     estimator_ids = evaluation_estimator_ids(calibration=calibration, ranking=ranking)
@@ -860,12 +861,24 @@ def compose_evaluation_figure(
     )
     plot_top = legend_height + EVALUATION_TITLE_INCHES
     plot_bottom = plot_top + EVALUATION_PLOT_HEIGHT_INCHES
-    table_top = plot_bottom + EVALUATION_TICK_BAND_INCHES + EVALUATION_TABLE_GAP_INCHES
-    table_height = evaluation_table_height(len(estimator_ids))
-    height = table_top + table_height + EVALUATION_BOTTOM_PAD_INCHES
-    figure = plt.figure(figsize=(EVALUATION_WIDTH_INCHES, height))
+    rows = summary_table_rows(estimator_ids=estimator_ids, calibration=calibration, ranking=ranking)
+    summary_left = EVALUATION_CHARTS_WIDTH_INCHES + EVALUATION_SUMMARY_GAP_INCHES
+    summary_columns = summary_table_columns(SUMMARY_COLUMNS, rows)
+    summary_width = summary_columns[-1][0] + summary_columns[-1][1]
+    summary_height = summary_table_height(len(rows))
+    width = summary_left + summary_width
+    height = max(plot_bottom + EVALUATION_TICK_BAND_INCHES, plot_top + summary_height) + EVALUATION_BOTTOM_PAD_INCHES
+    figure = plt.figure(figsize=(width, height))
 
-    add_evaluation_legend(figure, estimator_ids, height=height, columns=columns_per_legend_row)
+    # The legend centres over the two charts, not over the wider figure that now includes the table.
+    charts_center = (EVALUATION_PLOT_LEFT_INCHES + EVALUATION_CHARTS_WIDTH_INCHES) / 2
+    add_evaluation_legend(
+        figure,
+        estimator_ids,
+        height=height,
+        columns=columns_per_legend_row,
+        center_x=charts_center / width,
+    )
 
     calibration_axis = add_inch_axes(
         figure,
@@ -886,28 +899,20 @@ def compose_evaluation_figure(
     place_panel_letter(calibration_axis, PANEL_LETTERS[0])
     place_panel_letter(ranking_axis, PANEL_LETTERS[1])
 
-    calibration_table = add_inch_axes(
-        figure,
-        EVALUATION_PLOT_LEFT_INCHES,
-        table_top,
-        EVALUATION_PLOT_WIDTH_INCHES,
-        table_height,
+    # Same baseline as the chart titles, so the summary title reads as one row with them.
+    figure.text(
+        (summary_left + summary_width / 2) / width,
+        1.0 - (plot_top - 5.0 / 72.0) / height,
+        SUMMARY_TITLE,
+        ha="center",
+        va="baseline",
+        fontsize=AXIS_LABEL_SIZE,
+        fontweight="bold",
+        color=INK,
     )
-    draw_metric_table(
-        calibration_table,
-        CALIBRATION_COLUMNS,
-        calibration_table_rows(estimator_ids, calibration),
-    )
-    ranking_table = add_inch_axes(
-        figure,
-        EVALUATION_RIGHT_PANEL_X_INCHES + EVALUATION_PLOT_LEFT_INCHES,
-        table_top,
-        EVALUATION_PLOT_WIDTH_INCHES,
-        table_height,
-    )
-    draw_metric_table(ranking_table, RANKING_COLUMNS, ranking_table_rows(estimator_ids, ranking))
+    summary_table = add_inch_axes(figure, summary_left, plot_top, summary_width, summary_height)
+    draw_summary_table(summary_table, SUMMARY_COLUMNS, rows)
     return figure
-
 
 def add_inch_axes(figure: Figure, left: float, top: float, width: float, height: float) -> Axes:
     figure_width, figure_height = figure.get_size_inches()
@@ -925,7 +930,13 @@ def evaluation_estimator_ids(
     return sorted(ids, key=lambda estimator_id: (display_estimator(estimator_id), estimator_id))
 
 
-def add_evaluation_legend(figure: Figure, estimator_ids: Sequence[str], height: float, columns: int) -> None:
+def add_evaluation_legend(
+    figure: Figure,
+    estimator_ids: Sequence[str],
+    height: float,
+    columns: int,
+    center_x: float,
+) -> None:
     handles = []
     for estimator_id in estimator_ids:
         style = estimator_style(estimator_id)
@@ -947,7 +958,7 @@ def add_evaluation_legend(figure: Figure, estimator_ids: Sequence[str], height: 
         handles,
         [display_estimator(estimator_id) for estimator_id in estimator_ids],
         loc="upper center",
-        bbox_to_anchor=(0.5, 1.0 - EVALUATION_LEGEND_TOP_INCHES / height),
+        bbox_to_anchor=(center_x, 1.0 - EVALUATION_LEGEND_TOP_INCHES / height),
         bbox_transform=figure.transFigure,
         ncol=columns,
         frameon=False,
@@ -960,95 +971,103 @@ def add_evaluation_legend(figure: Figure, estimator_ids: Sequence[str], height: 
     )
 
 
-def evaluation_table_height(row_count: int) -> float:
+def summary_table_height(row_count: int) -> float:
     return EVALUATION_ROW_INCHES * (row_count + 1) + 0.02
 
 
-def calibration_table_rows(
+def summary_value(statistic: float, p_value: float) -> str:
+    return f"{format_statistic(statistic)} ({format_p_value(p_value)})"
+
+
+def summary_table_rows(
     estimator_ids: Sequence[str],
     calibration: Sequence[CalibrationSeries],
-) -> list[EvaluationRow]:
-    by_estimator = {item.estimator_id: item for item in calibration}
-    rows = []
-    for estimator_id in estimator_ids:
-        item = by_estimator.get(estimator_id)
-        if item is not None:
-            values = (format_statistic(item.eceth), format_p_value(item.eceth_p_value))
-            emphasize = (False, is_significant_p_value(item.eceth_p_value))
-        else:
-            values = ("NA",) * len(CALIBRATION_COLUMNS)
-            emphasize = (False,) * len(CALIBRATION_COLUMNS)
-        rows.append(EvaluationRow(label=display_estimator(estimator_id), values=values, emphasize=emphasize))
-    return rows
-
-
-def ranking_table_rows(
-    estimator_ids: Sequence[str],
     ranking: Sequence[RankingSeries],
 ) -> list[EvaluationRow]:
-    by_estimator = {item.estimator_id: item for item in ranking}
+    """One row per estimator: ECETH then AUTOC, each with its p value; significant cells are shaded."""
+    calibration_by_estimator = {item.estimator_id: item for item in calibration}
+    ranking_by_estimator = {item.estimator_id: item for item in ranking}
     rows = []
     for estimator_id in estimator_ids:
-        item = by_estimator.get(estimator_id)
-        if item is not None:
-            values = (format_statistic(item.autoc), format_p_value(item.autoc_p_value))
-            emphasize = (False, is_significant_p_value(item.autoc_p_value))
-        else:
-            values = ("NA",) * len(RANKING_COLUMNS)
-            emphasize = (False,) * len(RANKING_COLUMNS)
-        rows.append(EvaluationRow(label=display_estimator(estimator_id), values=values, emphasize=emphasize))
+        calibration_item = calibration_by_estimator.get(estimator_id)
+        ranking_item = ranking_by_estimator.get(estimator_id)
+        eceth = (
+            summary_value(calibration_item.eceth, calibration_item.eceth_p_value)
+            if calibration_item is not None
+            else "NA"
+        )
+        autoc = summary_value(ranking_item.autoc, ranking_item.autoc_p_value) if ranking_item is not None else "NA"
+        emphasize = (
+            calibration_item is not None and is_significant_p_value(calibration_item.eceth_p_value),
+            ranking_item is not None and is_significant_p_value(ranking_item.autoc_p_value),
+        )
+        rows.append(EvaluationRow(label=display_estimator(estimator_id), values=(eceth, autoc), emphasize=emphasize))
     return rows
 
 
-def draw_metric_table(axis: Axes, headers: Sequence[str], rows: Sequence[EvaluationRow]) -> None:
-    """A compact table: estimator names on the left, one value column per header."""
-    height = evaluation_table_height(len(rows))
-    width = EVALUATION_PLOT_WIDTH_INCHES
+def summary_table_columns(headers: Sequence[str], rows: Sequence[EvaluationRow]) -> list[tuple[float, float]]:
+    """(left, width) in inches for the estimator column, then each value column."""
+    label_width = max(
+        widest([SUMMARY_LABEL_HEADER], METRIC_TABLE_FONT_SIZE, "bold"),
+        widest([row.label for row in rows], METRIC_TABLE_FONT_SIZE),
+    ) + 2 * EVALUATION_CELL_PAD_INCHES
+    columns = [(0.0, label_width)]
+    left = label_width
+    for index, header in enumerate(headers):
+        content = max(
+            widest([header], METRIC_TABLE_FONT_SIZE, "bold"),
+            widest([row.values[index] for row in rows], METRIC_TABLE_FONT_SIZE),
+        )
+        column_width = content + 2 * EVALUATION_CELL_PAD_INCHES
+        columns.append((left, column_width))
+        left += column_width
+    return columns
+
+
+def draw_summary_table(axis: Axes, headers: Sequence[str], rows: Sequence[EvaluationRow]) -> None:
+    """Estimators down the left, one column per statistic; significant cells are shaded and bold."""
+    columns = summary_table_columns(headers, rows)
+    width = columns[-1][0] + columns[-1][1]
+    height = summary_table_height(len(rows))
     axis.set_xlim(0.0, width)
     axis.set_ylim(height, 0.0)
     axis.axis("off")
     header_y = EVALUATION_ROW_INCHES / 2
-    axis.text(0.0, header_y, "Estimator", ha="left", va="center",
+    label_left = EVALUATION_CELL_PAD_INCHES
+    axis.text(label_left, header_y, SUMMARY_LABEL_HEADER, ha="left", va="center",
               fontsize=METRIC_TABLE_FONT_SIZE, fontweight="bold", color=MUTED_TABLE_INK)
-    for center, header in zip(EVALUATION_VALUE_CENTERS_INCHES, headers, strict=True):
-        axis.text(center, header_y, header, ha="center", va="center",
+    for (left, column_width), header in zip(columns[1:], headers, strict=True):
+        axis.text(left + column_width / 2, header_y, header, ha="center", va="center",
                   fontsize=METRIC_TABLE_FONT_SIZE, fontweight="bold", color=MUTED_TABLE_INK)
     axis.plot([0.0, width], [EVALUATION_ROW_INCHES] * 2,
               color=INK, linewidth=0.6, solid_capstyle="butt")
     for index, row in enumerate(rows):
         row_top = EVALUATION_ROW_INCHES * (index + 1)
         middle = row_top + EVALUATION_ROW_INCHES / 2
-        if row.emphasize and any(row.emphasize):
-            axis.add_patch(
-                plt.Rectangle(
-                    (0.0, row_top),
-                    width,
-                    EVALUATION_ROW_INCHES,
-                    facecolor=SIGNIFICANT_HIGHLIGHT_BAND,
-                    edgecolor="none",
-                    zorder=0,
-                )
-            )
-        axis.text(0.0, middle, row.label, ha="left", va="center", fontsize=METRIC_TABLE_FONT_SIZE, color=INK)
-        for column_index, (center, value) in enumerate(
-            zip(EVALUATION_VALUE_CENTERS_INCHES, row.values, strict=True)
+        axis.text(label_left, middle, row.label, ha="left", va="center", fontsize=METRIC_TABLE_FONT_SIZE, color=INK)
+        for (left, column_width), value, significant in zip(
+            columns[1:], row.values, row.emphasize, strict=True
         ):
-            weight = (
-                "bold"
-                if row.emphasize
-                and column_index < len(row.emphasize)
-                and row.emphasize[column_index]
-                else "normal"
-            )
+            if significant:
+                axis.add_patch(
+                    plt.Rectangle(
+                        (left, row_top),
+                        column_width,
+                        EVALUATION_ROW_INCHES,
+                        facecolor=SIGNIFICANT_HIGHLIGHT_BAND,
+                        edgecolor="none",
+                        zorder=0,
+                    )
+                )
             axis.text(
-                center,
+                left + column_width / 2,
                 middle,
                 value,
                 ha="center",
                 va="center",
                 fontsize=METRIC_TABLE_FONT_SIZE,
                 color=INK,
-                fontweight=weight,
+                fontweight="bold" if significant else "normal",
             )
     bottom = height - 0.01
     axis.plot([0.0, width], [bottom, bottom],
@@ -1056,16 +1075,16 @@ def draw_metric_table(axis: Axes, headers: Sequence[str], rows: Sequence[Evaluat
 
 
 def place_panel_letter(axis: Axes, letter: str) -> None:
-    """Panel letter and y-axis label both sit in the left margin, the letter outside the label."""
+    """Panel letter in the top left margin, level with the top of the chart; the y label sits beside it."""
     width = EVALUATION_PLOT_WIDTH_INCHES
     axis.yaxis.set_label_coords(-EVALUATION_LABEL_X_INCHES / width, 0.5)
     axis.text(
         -EVALUATION_LETTER_X_INCHES / width,
-        0.5,
+        1.0,
         f"({letter})",
         transform=axis.transAxes,
         ha="right",
-        va="center",
+        va="top",
         fontsize=PANEL_LABEL_SIZE,
         fontweight="bold",
         color=INK,

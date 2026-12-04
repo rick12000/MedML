@@ -16,6 +16,7 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.legend import Legend
+from matplotlib import colors as mcolors
 from matplotlib.patches import FancyBboxPatch
 from matplotlib.ticker import MaxNLocator
 from causallib.utils.stat_utils import calc_weighted_standardized_mean_differences
@@ -83,11 +84,14 @@ DIAGNOSTIC_PAIR_FIGURE_NAME = figure_file(PROPENSITY_BALANCE_STEM)
 PAIR_TOP_INCHES = 0.10
 BOTTOM_MARGIN_INCHES = 0.12
 SAMPLE_SIZE_FONT_SIZE = DIAGNOSTIC_ANNOTATION_SIZE
-ARM_SAMPLE_BOX_PAD_INCHES = 0.10
-ARM_SAMPLE_BOX_LINE_INCHES = 0.19
+ARM_SAMPLE_BOX_PAD_X_INCHES = 0.21
+ARM_SAMPLE_BOX_PAD_Y_INCHES = 0.13
+ARM_SAMPLE_BOX_LINE_INCHES = 0.22
 ARM_SAMPLE_BOX_GAP_INCHES = 0.30
-ARM_SAMPLE_BOX_EDGE = "#C5CED6"
-ARM_SAMPLE_BOX_FACE = "#F8F9FA"
+ARM_SAMPLE_BOX_LINEWIDTH = 1.05
+ARM_SAMPLE_BOX_FACE_WHITE = 0.93
+ARM_SAMPLE_BOX_EDGE_WHITE = 0.58
+ARM_SAMPLE_BOX_CORNER_FRACTION = 0.22
 # Joint figure: propensity column on the left, covariate balance on the right with its labels between.
 PAIR_LEFT_MARGIN_INCHES = OVERLAP_LEFT_MARGIN_INCHES
 PAIR_COLUMN_GAP_INCHES = 0.50
@@ -442,6 +446,24 @@ def propensity_column(probabilities: pd.DataFrame, arm: JsonValue) -> str | None
     return None
 
 
+def blend_toward_white(hex_color: str, white_fraction: float) -> str:
+    red, green, blue = mcolors.to_rgb(hex_color)
+    weight = float(np.clip(white_fraction, 0.0, 1.0))
+    mixed = (
+        weight + (1.0 - weight) * red,
+        weight + (1.0 - weight) * green,
+        weight + (1.0 - weight) * blue,
+    )
+    return mcolors.to_hex(mixed, keep_alpha=False)
+
+
+def arm_sample_box_style(arm_index: int) -> tuple[str, str, str]:
+    accent = diagnostic_color(arm_index)
+    face = blend_toward_white(accent, ARM_SAMPLE_BOX_FACE_WHITE)
+    edge = blend_toward_white(accent, ARM_SAMPLE_BOX_EDGE_WHITE)
+    return face, edge, accent
+
+
 def format_effective_sample_size(value: float) -> str:
     if not np.isfinite(value):
         return "NA"
@@ -472,13 +494,13 @@ def arm_sample_box_lines(sample: ArmSampleSize) -> list[str]:
 
 def arm_sample_box_width(sample: ArmSampleSize) -> float:
     lines = arm_sample_box_lines(sample)
-    return max(text_width(line, SAMPLE_SIZE_FONT_SIZE) for line in lines) + 2.0 * ARM_SAMPLE_BOX_PAD_INCHES
+    return max(text_width(line, SAMPLE_SIZE_FONT_SIZE) for line in lines) + 2.0 * ARM_SAMPLE_BOX_PAD_X_INCHES
 
 
 def arm_sample_boxes_inches(arm_count: int) -> float:
     if arm_count < 1:
         return 0.0
-    return 2.0 * ARM_SAMPLE_BOX_PAD_INCHES + ARM_SAMPLE_BOX_LINE_INCHES * 3.0
+    return 2.0 * ARM_SAMPLE_BOX_PAD_Y_INCHES + ARM_SAMPLE_BOX_LINE_INCHES * 3.0
 
 
 def bottom_stack_inches(arm_count: int) -> float:
@@ -542,24 +564,29 @@ def place_arm_sample_size_boxes(
     total_width = sum(widths) + ARM_SAMPLE_BOX_GAP_INCHES * max(len(samples) - 1, 0)
     left = column_center - (total_width / figure_width) / 2.0
     cursor = left
-    for sample, width in zip(samples, widths, strict=True):
+    box_height_fraction = box_heights / figure_height
+    for arm_index, (sample, width) in enumerate(zip(samples, widths, strict=True)):
         box_fraction = width / figure_width
+        face, edge, accent = arm_sample_box_style(arm_index)
+        rounding_size = (
+            min(box_fraction, box_height_fraction) * ARM_SAMPLE_BOX_CORNER_FRACTION
+        )
         patch = FancyBboxPatch(
             (cursor, box_bottom),
             box_fraction,
-            box_heights / figure_height,
-            boxstyle="round,pad=0.0,rounding_size=0.02",
-            linewidth=0.9,
-            edgecolor=ARM_SAMPLE_BOX_EDGE,
-            facecolor=ARM_SAMPLE_BOX_FACE,
+            box_height_fraction,
+            boxstyle=f"round,pad=0.0,rounding_size={rounding_size}",
+            linewidth=ARM_SAMPLE_BOX_LINEWIDTH,
+            edgecolor=edge,
+            facecolor=face,
             transform=figure.transFigure,
             clip_on=False,
         )
         figure.add_artist(patch)
         centre_x = cursor + box_fraction / 2.0
-        line_top = box_top - ARM_SAMPLE_BOX_PAD_INCHES / figure_height
-        for index, line in enumerate(arm_sample_box_lines(sample)):
-            y = line_top - (index + 0.5) * ARM_SAMPLE_BOX_LINE_INCHES / figure_height
+        line_top = box_top - ARM_SAMPLE_BOX_PAD_Y_INCHES / figure_height
+        for line_index, line in enumerate(arm_sample_box_lines(sample)):
+            y = line_top - (line_index + 0.5) * ARM_SAMPLE_BOX_LINE_INCHES / figure_height
             figure.text(
                 centre_x,
                 y,
@@ -567,8 +594,8 @@ def place_arm_sample_size_boxes(
                 ha="center",
                 va="center",
                 fontsize=SAMPLE_SIZE_FONT_SIZE,
-                fontweight="bold" if index == 0 else "normal",
-                color=INK,
+                fontweight="bold" if line_index == 0 else "normal",
+                color=accent if line_index == 0 else INK,
                 transform=figure.transFigure,
             )
         cursor += box_fraction + ARM_SAMPLE_BOX_GAP_INCHES / figure_width

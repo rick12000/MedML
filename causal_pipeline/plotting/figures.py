@@ -73,24 +73,24 @@ LEGEND_FONT_SIZE = 7.5
 # Sizes are points on figures about 4.5 to 7 inches wide, so they stay legible when a page is
 # zoomed out. Every diagnostic figure uses this scale, so text sizes relate consistently to
 # each other and to the markers and lines.
-DIAGNOSTIC_LABEL_SIZE = 9.5
-DIAGNOSTIC_TICK_SIZE = 8.5
-DIAGNOSTIC_TITLE_SIZE = 11.5
-DIAGNOSTIC_LEGEND_SIZE = 8.5
-DIAGNOSTIC_ANNOTATION_SIZE = 8.0
-DIAGNOSTIC_PANEL_LETTER_SIZE = 11.5
-DIAGNOSTIC_MARKER_AREA = 52.0
-DIAGNOSTIC_TICK_LENGTH = 3.0
+DIAGNOSTIC_LABEL_SIZE = 11.0
+DIAGNOSTIC_TICK_SIZE = 10.0
+DIAGNOSTIC_TITLE_SIZE = 13.0
+DIAGNOSTIC_LEGEND_SIZE = 10.0
+DIAGNOSTIC_ANNOTATION_SIZE = 9.25
+DIAGNOSTIC_PANEL_LETTER_SIZE = 13.0
+DIAGNOSTIC_MARKER_AREA = 60.0
+DIAGNOSTIC_TICK_LENGTH = 3.5
 # Vertical rhythm, in inches. A title sits DIAGNOSTIC_TITLE_PAD_INCHES above its axes baseline.
 # Below the axes: tick labels, then the x label, then a gap, then the legend, then a gap, then
 # any sample-size boxes. The two gaps are equal so the stack reads evenly.
-DIAGNOSTIC_TITLE_PAD_INCHES = 0.30
-DIAGNOSTIC_TITLE_BAND_INCHES = DIAGNOSTIC_TITLE_PAD_INCHES + 0.16
-DIAGNOSTIC_TICK_BAND_INCHES = 0.32
-DIAGNOSTIC_XLABEL_BAND_INCHES = 0.22
-DIAGNOSTIC_STACK_GAP_INCHES = 0.24
-DIAGNOSTIC_LEGEND_BAND_INCHES = 0.24
-DIAGNOSTIC_PANEL_GAP_INCHES = 0.30
+DIAGNOSTIC_TITLE_PAD_INCHES = 0.35
+DIAGNOSTIC_TITLE_BAND_INCHES = DIAGNOSTIC_TITLE_PAD_INCHES + 0.19
+DIAGNOSTIC_TICK_BAND_INCHES = 0.37
+DIAGNOSTIC_XLABEL_BAND_INCHES = 0.25
+DIAGNOSTIC_STACK_GAP_INCHES = 0.28
+DIAGNOSTIC_LEGEND_BAND_INCHES = 0.28
+DIAGNOSTIC_PANEL_GAP_INCHES = 0.35
 P_VALUE_FLOOR = 0.001
 P_VALUE_TABLE_FLOOR = 0.01
 SIGNIFICANCE_ALPHA = 0.05
@@ -265,7 +265,7 @@ def style_diagnostic_axis(axis: Axes) -> None:
         which="major",
         labelsize=DIAGNOSTIC_TICK_SIZE,
         length=DIAGNOSTIC_TICK_LENGTH,
-        pad=2.0,
+        pad=2.5,
     )
     axis.xaxis.label.set_size(DIAGNOSTIC_LABEL_SIZE)
     axis.yaxis.label.set_size(DIAGNOSTIC_LABEL_SIZE)
@@ -391,10 +391,10 @@ def place_legend_under_axis(
         ncol=ncol,
         frameon=False,
         fontsize=fontsize,
-        columnspacing=1.6,
-        handletextpad=0.5,
-        handlelength=1.6,
-        borderpad=0.2,
+        columnspacing=1.85,
+        handletextpad=0.58,
+        handlelength=1.85,
+        borderpad=0.24,
         borderaxespad=0.0,
     )
 

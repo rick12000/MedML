@@ -20,7 +20,6 @@ from causal_pipeline.estimation.evaluation import CATEEvaluator
 
 RECOVERY_EVAL_FOLDS = 5
 RECOVERY_RATE_BOOTSTRAP = 20
-RECOVERY_ECETH_BOOTSTRAP = 20
 RECOVERY_RANDOM_STATE = 0
 
 
@@ -37,7 +36,6 @@ def write_linear_meta_learner_evaluation_figures(
         dr_crossfit_folds=RECOVERY_EVAL_FOLDS,
         calibration_bins=5,
         rate_bootstrap_samples=RECOVERY_RATE_BOOTSTRAP,
-        eceth_bootstrap_samples=RECOVERY_ECETH_BOOTSTRAP,
         random_state=RECOVERY_RANDOM_STATE,
     )
     evaluator = CATEEvaluator(evaluation=evaluation)

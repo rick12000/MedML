@@ -170,8 +170,6 @@ class CalibrationSeries(ArbitraryTypesModel):
     predicted: np.ndarray
     observed: np.ndarray
     eceth: float
-    eceth_standard_error: float
-    eceth_p_value: float
 
 
 @contextmanager
@@ -805,7 +803,7 @@ TOC_BULK_FRACTION = 0.05
 TOC_BULK_LIMIT_MULTIPLE = 2.0
 SUMMARY_TITLE = "Summary Statistics"
 SUMMARY_LABEL_HEADER = "Estimator"
-SUMMARY_COLUMNS = ("ECETH (p)", "AUTOC (p)")
+SUMMARY_COLUMNS = ("ECETH", "AUTOC (p)")
 ESTIMATOR_ORDER = tuple(ESTIMATOR_LABELS)
 
 
@@ -984,21 +982,17 @@ def summary_table_rows(
     calibration: Sequence[CalibrationSeries],
     ranking: Sequence[RankingSeries],
 ) -> list[EvaluationRow]:
-    """One row per estimator: ECETH then AUTOC, each with its p value; significant cells are shaded."""
+    """One row per estimator. ECETH is the point estimate. AUTOC keeps its p value, and a significant AUTOC cell is shaded."""
     calibration_by_estimator = {item.estimator_id: item for item in calibration}
     ranking_by_estimator = {item.estimator_id: item for item in ranking}
     rows = []
     for estimator_id in estimator_ids:
         calibration_item = calibration_by_estimator.get(estimator_id)
         ranking_item = ranking_by_estimator.get(estimator_id)
-        eceth = (
-            summary_value(calibration_item.eceth, calibration_item.eceth_p_value)
-            if calibration_item is not None
-            else "NA"
-        )
+        eceth = format_statistic(calibration_item.eceth) if calibration_item is not None else "NA"
         autoc = summary_value(ranking_item.autoc, ranking_item.autoc_p_value) if ranking_item is not None else "NA"
         emphasize = (
-            calibration_item is not None and is_significant_p_value(calibration_item.eceth_p_value),
+            False,
             ranking_item is not None and is_significant_p_value(ranking_item.autoc_p_value),
         )
         rows.append(EvaluationRow(label=display_estimator(estimator_id), values=(eceth, autoc), emphasize=emphasize))

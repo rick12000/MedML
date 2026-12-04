@@ -11,7 +11,7 @@ import pandas as pd
 from causal_pipeline.core.aliases import alias_label_column
 from causal_pipeline.plotting.balance_figures import COVARIATE_BALANCE_STEM, plot_covariate_balance
 from causal_pipeline.estimation.cate import mean_cate_table
-from causal_pipeline.core.config import DEFAULT_ATE_CONFIDENCE_LEVEL, ArbitraryTypesModel, PipelineConfig
+from causal_pipeline.core.config import ArbitraryTypesModel, PipelineConfig
 from causal_pipeline.diagnostics import (
     DIAGNOSTICS_DIRNAME,
     PROPENSITY_BALANCE_STEM,
@@ -176,9 +176,8 @@ def write_pooled_cate_means(
 
 def pooled_cate_evaluation(
     completed_runs: list[CompletedAnalysis],
-    sample_size: int,
 ) -> dict[str, list[ContrastEvaluation]]:
-    """Rubin-pool ECETH. Average AUTOC and Qini and leave their sampling results missing."""
+    """Average ECETH, AUTOC, and Qini. Leave AUTOC and Qini sampling results missing."""
     evaluation_by_estimator: dict[str, list[ContrastEvaluation]] = {}
     if completed_runs[0].cate_evaluation:
         logger.warning(RATE_NOT_POOLED)
@@ -188,12 +187,7 @@ def pooled_cate_evaluation(
                 strict=True,
             )
             evaluation_by_estimator[estimator_id] = [
-                pool_contrast_evaluation(
-                    evaluations=list(series),
-                    sample_size=sample_size,
-                    level=DEFAULT_ATE_CONFIDENCE_LEVEL,
-                    tolerance=float(np.mean([item.eceth_tolerance for item in series])),
-                )
+                pool_contrast_evaluation(evaluations=list(series))
                 for series in grouped
             ]
     return evaluation_by_estimator
@@ -253,8 +247,6 @@ def write_pooled_curves(
                     predicted=df_calibration_mean["mean_predicted_cate"].to_numpy(dtype=float),
                     observed=df_calibration_mean["mean_robust_proxy"].to_numpy(dtype=float),
                     eceth=item.eceth,
-                    eceth_standard_error=item.eceth_standard_error,
-                    eceth_p_value=item.eceth_pvalue,
                 )
                 write_dataframe(results.root / item.calibration_data_path, df_calibration_mean)
                 calibration_by_contrast.setdefault(item.contrast, []).append(series)

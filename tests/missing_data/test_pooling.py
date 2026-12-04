@@ -145,27 +145,13 @@ def test_averaged_frames_keep_the_shared_index() -> None:
     assert between["effect"].tolist() == pytest.approx([np.sqrt(2.0), np.sqrt(2.0)])
 
 
-def test_pooled_eceth_uses_barnard_rubin_and_rate_intervals_stay_missing(contrast_evaluation) -> None:
-    sample_size = 80
+def test_pooled_eceth_is_the_mean_and_rate_intervals_stay_missing(contrast_evaluation) -> None:
     evaluations = [
         contrast_evaluation(eceth=-2.0, rate_autoc=0.0),
         contrast_evaluation(eceth=0.0, rate_autoc=2.0),
     ]
-    pooled = pool_contrast_evaluation(
-        evaluations=evaluations,
-        sample_size=sample_size,
-        level=0.95,
-        tolerance=0.01,
-    )
-    scalar = pool_scalar(
-        estimates=np.array([-2.0, 0.0]),
-        variances=np.array([1.0, 1.0]),
-        sample_size=sample_size,
-        level=0.95,
-    )
-    statistic = (scalar.estimate - 0.01) / np.sqrt(scalar.total_variance)
-    assert pooled.eceth_pvalue == pytest.approx(float(t.cdf(statistic, scalar.degrees_of_freedom)))
-    assert pooled.eceth_pvalue > float(norm.cdf(statistic))
+    pooled = pool_contrast_evaluation(evaluations=evaluations)
+    assert pooled.eceth == pytest.approx(-1.0)
     assert pooled.rate_autoc == pytest.approx(1.0)
     assert np.isnan(pooled.rate_autoc_standard_error)
     assert np.isnan(pooled.rate_autoc_pvalue)

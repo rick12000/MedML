@@ -322,42 +322,14 @@ def upper_tail(statistic: float, degrees_of_freedom: float) -> float:
     return float(norm.sf(statistic))
 
 
-def lower_tail(statistic: float, degrees_of_freedom: float) -> float:
-    if np.isfinite(degrees_of_freedom):
-        return float(t.cdf(statistic, degrees_of_freedom))
-    return float(norm.cdf(statistic))
-
-
 def two_sided_tail(estimate: float, standard_error: float, degrees_of_freedom: float) -> float:
     if standard_error == 0.0:
         return 0.0 if estimate != 0.0 else 1.0
     return 2.0 * upper_tail(abs(estimate / standard_error), degrees_of_freedom)
 
 
-def one_sided_tail(
-    estimate: float,
-    threshold: float,
-    standard_error: float,
-    degrees_of_freedom: float,
-    lower: bool,
-) -> float:
-    """Barnard–Rubin tail. Infinite degrees of freedom is the normal tail."""
-    if standard_error == 0.0:
-        beyond = estimate < threshold if lower else estimate > threshold
-        return 0.0 if beyond else 1.0
-    statistic = (estimate - threshold) / standard_error
-    if lower:
-        return lower_tail(statistic, degrees_of_freedom)
-    return upper_tail(statistic, degrees_of_freedom)
-
-
-def pool_contrast_evaluation(
-    evaluations: list[ContrastEvaluation],
-    sample_size: int,
-    level: float,
-    tolerance: float,
-) -> ContrastEvaluation:
-    """Rubin-pool ECETH. AUTOC and Qini stay as means, with no pooled sampling result.
+def pool_contrast_evaluation(evaluations: list[ContrastEvaluation]) -> ContrastEvaluation:
+    """Average ECETH, AUTOC, and Qini. AUTOC and Qini keep no pooled sampling result.
 
     The RATE standard error in this pipeline is the spread of half-samples, not a
     sampling variance, so Rubin's rules do not apply to it.
@@ -365,25 +337,9 @@ def pool_contrast_evaluation(
     first = evaluations[0]
     if any(item.contrast != first.contrast for item in evaluations):
         raise ValueError("Contrast evaluations must share a contrast.")
-    eceth = pool_scalar(
-        estimates=np.asarray([item.eceth for item in evaluations]),
-        variances=np.square([item.eceth_standard_error for item in evaluations]),
-        sample_size=sample_size,
-        level=level,
-    )
-    eceth_se = float(np.sqrt(eceth.total_variance))
     return ContrastEvaluation(
         contrast=first.contrast,
-        eceth=eceth.estimate,
-        eceth_standard_error=eceth_se,
-        eceth_pvalue=one_sided_tail(
-            estimate=eceth.estimate,
-            threshold=tolerance,
-            standard_error=eceth_se,
-            degrees_of_freedom=eceth.degrees_of_freedom,
-            lower=True,
-        ),
-        eceth_tolerance=tolerance,
+        eceth=float(np.mean([item.eceth for item in evaluations])),
         rate_autoc=float(np.mean([item.rate_autoc for item in evaluations])),
         rate_autoc_standard_error=float("nan"),
         rate_autoc_pvalue=float("nan"),

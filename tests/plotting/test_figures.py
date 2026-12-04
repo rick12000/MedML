@@ -194,24 +194,18 @@ def test_evaluation_figure_puts_calibration_and_ranking_side_by_side(test_output
             predicted=np.array([-0.2, 0.0, 0.3]),
             observed=np.array([-0.1, 0.05, 0.25]),
             eceth=0.004,
-            eceth_standard_error=0.002,
-            eceth_p_value=0.04,
         ),
         CalibrationSeries(
             estimator_id="causal_forest",
             predicted=np.array([-0.1, 0.1, 0.4]),
             observed=np.array([-0.05, 0.08, 0.2]),
             eceth=0.021,
-            eceth_standard_error=0.01,
-            eceth_p_value=0.2,
         ),
         CalibrationSeries(
             estimator_id="t_learner",
             predicted=np.array([-0.15, 0.05, 0.25]),
             observed=np.array([-0.08, 0.04, 0.22]),
             eceth=0.009,
-            eceth_standard_error=0.004,
-            eceth_p_value=0.3,
         ),
     ]
     ranking.append(
@@ -241,7 +235,7 @@ def test_evaluation_figure_puts_calibration_and_ranking_side_by_side(test_output
         "T-learner",
         "Causal forest",
         "Estimator",
-        "ECETH (p)",
+        "ECETH",
         "AUTOC (p)",
         "Summary Statistics",
         "(a)",
@@ -254,6 +248,12 @@ def test_evaluation_figure_puts_calibration_and_ranking_side_by_side(test_output
         "Excess Benefit",
     ]:
         assert expected in texts
+    assert "0.004" in texts
+    assert "0.042 (0.03)" in texts
+    assert not any("(p)" in text and text.startswith("0.004") for text in texts)
+    weights = {text.get_text(): text.get_fontweight() for text in figure.findobj(Text)}
+    assert weights["0.004"] == "normal"
+    assert weights["0.042 (0.03)"] == "bold"
     assert "NA" not in texts
     assert "SE" not in texts
     assert not any("estimation sample" in text or "held-out" in text for text in texts)
@@ -285,8 +285,6 @@ def test_evaluation_figure_marks_missing_estimator_as_na() -> None:
             predicted=np.array([-0.2, 0.0, 0.3]),
             observed=np.array([-0.1, 0.05, 0.25]),
             eceth=0.004,
-            eceth_standard_error=0.002,
-            eceth_p_value=0.04,
         )
     ]
     figure = compose_evaluation_figure(calibration=calibration, ranking=ranking)

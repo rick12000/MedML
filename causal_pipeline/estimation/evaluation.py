@@ -277,9 +277,6 @@ class ContrastEvaluation(BaseModel):
 
     contrast: str = Field(min_length=1)
     eceth: float
-    eceth_standard_error: float
-    eceth_pvalue: float
-    eceth_tolerance: float
     rate_autoc: float
     rate_autoc_standard_error: float
     rate_autoc_pvalue: float
@@ -477,20 +474,10 @@ class CATEEvaluator:
                 )
                 tau_hat = df_cate_predictions[contrast].to_numpy(dtype=float)
                 gamma = robust_scores[contrast].to_numpy(dtype=float)
-                absolute_tolerance = absolute_eceth_tolerance(
-                    tau_hat=tau_hat,
-                    gamma=gamma,
-                    tolerance_fraction=self.evaluation.eceth_tolerance,
-                    label=score_label,
-                )
-                eceth, eceth_se, eceth_pvalue = eceth_hypothesis_test(
+                eceth = compute_eceth(
                     tau_hat=tau_hat,
                     gamma=gamma,
                     n_bins=self.evaluation.calibration_bins,
-                    tolerance=absolute_tolerance,
-                    bootstrap_samples=self.evaluation.eceth_bootstrap_samples,
-                    random_state=self.evaluation.random_state,
-                    groups=groups,
                 )
                 rows = calibration_bin_rows(
                     tau_hat=tau_hat,
@@ -536,8 +523,6 @@ class CATEEvaluator:
                         dtype=float,
                     ),
                     eceth=eceth,
-                    eceth_standard_error=eceth_se,
-                    eceth_p_value=eceth_pvalue,
                 )
                 write_ranking_curve_data(results_root / toc_data_path, [ranking])
                 write_dataframe(results_root / calibration_data_path, pd.DataFrame(rows))
@@ -547,9 +532,6 @@ class CATEEvaluator:
                     ContrastEvaluation(
                         contrast=contrast,
                         eceth=eceth,
-                        eceth_standard_error=eceth_se,
-                        eceth_pvalue=eceth_pvalue,
-                        eceth_tolerance=absolute_tolerance,
                         rate_autoc=rate_autoc,
                         rate_autoc_standard_error=rate_autoc_se,
                         rate_autoc_pvalue=rate_autoc_p,
@@ -569,27 +551,6 @@ class CATEEvaluator:
         )
         logger.info("...Finished evaluating CATE models on the estimation sample")
         return results
-
-
-def absolute_eceth_tolerance(
-    tau_hat: np.ndarray,
-    gamma: np.ndarray,
-    tolerance_fraction: float,
-    label: str = "CATE predictions and proxy scores",
-) -> float:
-    """Fraction of Var(τ̂), or of Var(Γ) when every prediction is the same."""
-    if tolerance_fraction <= 0.0:
-        raise ValueError("The ECETH tolerance fraction must be positive.")
-    predicted, scores = require_aligned_scores(
-        tau_hat,
-        gamma,
-        label,
-        left_name="CATE predictions",
-        right_name="proxy scores",
-    )
-    prediction_variance = float(np.var(predicted, ddof=1))
-    scale = prediction_variance if prediction_variance > 0.0 else float(np.var(scores, ddof=1))
-    return tolerance_fraction * scale
 
 
 def resample_positions(
@@ -687,34 +648,3 @@ def compute_eceth(
     if not products:
         raise ValueError("Each ECETH bin needs at least two observations for the leave-one-out mean.")
     return float(np.mean(np.concatenate(products)))
-
-
-def eceth_hypothesis_test(
-    tau_hat: np.ndarray,
-    gamma: np.ndarray,
-    n_bins: int,
-    tolerance: float,
-    bootstrap_samples: int,
-    random_state: int,
-    groups: np.ndarray | pd.Series | None = None,
-) -> tuple[float, float, float]:
-    """Test H0: ECETH ≥ tolerance against H1: ECETH < tolerance. Tolerance is absolute."""
-    if bootstrap_samples < MINIMUM_SAMPLE:
-        raise ValueError("The ECETH test needs at least two bootstrap replicates.")
-    predicted, proxy = require_aligned_scores(
-        tau_hat,
-        gamma,
-        "CATE predictions and proxy scores",
-    )
-    estimate = compute_eceth(tau_hat=predicted, gamma=proxy, n_bins=n_bins)
-    generator = np.random.default_rng(random_state)
-    replicates = np.empty(bootstrap_samples)
-    for replicate in range(bootstrap_samples):
-        drawn = resample_positions(len(predicted), generator, groups, replace=True)
-        replicates[replicate] = compute_eceth(
-            tau_hat=predicted[drawn],
-            gamma=proxy[drawn],
-            n_bins=n_bins,
-        )
-    standard_error = float(np.std(replicates, ddof=1))
-    return estimate, standard_error, normal_tail(estimate, tolerance, standard_error, lower=True)

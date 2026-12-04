@@ -919,10 +919,7 @@ class CausalPipeline:
             completed_runs=completed_runs,
             cate_by_estimator=cate_by_estimator,
         )
-        cate_evaluation = pooled_cate_evaluation(
-            completed_runs=completed_runs,
-            sample_size=sample_size,
-        )
+        cate_evaluation = pooled_cate_evaluation(completed_runs=completed_runs)
         self.persist_cate_evaluation(cate_evaluation=cate_evaluation, results=self.results)
         write_pooled_curves(
             results=self.results,
@@ -1413,9 +1410,6 @@ class CausalPipeline:
                 df_cate_evaluation = pd.DataFrame(
                     {
                         "eceth": [contrast_result.eceth],
-                        "eceth_standard_error": [contrast_result.eceth_standard_error],
-                        "eceth_pvalue": [contrast_result.eceth_pvalue],
-                        "eceth_tolerance": [contrast_result.eceth_tolerance],
                         "rate_autoc": [contrast_result.rate_autoc],
                         "rate_autoc_standard_error": [contrast_result.rate_autoc_standard_error],
                         "rate_autoc_pvalue": [contrast_result.rate_autoc_pvalue],
@@ -1587,9 +1581,6 @@ class CausalPipeline:
                             ate_row["between_sd"] if "between_sd" in ate_row.index else None
                         ),
                         "eceth": evaluation.eceth if evaluation else None,
-                        "eceth_standard_error": evaluation.eceth_standard_error if evaluation else None,
-                        "eceth_pvalue": evaluation.eceth_pvalue if evaluation else None,
-                        "eceth_tolerance": evaluation.eceth_tolerance if evaluation else None,
                         "rate_autoc": evaluation.rate_autoc if evaluation else None,
                         "rate_autoc_standard_error": (
                             evaluation.rate_autoc_standard_error if evaluation else None

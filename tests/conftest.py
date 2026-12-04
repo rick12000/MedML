@@ -360,7 +360,6 @@ def reproducibility_config(
             outcome_learner="xgboost",
             dr_crossfit_folds=2,
             rate_bootstrap_samples=TEST_POLICY_BOOTSTRAP_SAMPLES,
-            eceth_bootstrap_samples=TEST_POLICY_BOOTSTRAP_SAMPLES,
         ),
         policy=[
             PolicyTreeMethodSpec(kind=PolicyKind.POLICY_TREE),
@@ -398,9 +397,6 @@ def contrast_evaluation() -> Callable[[float, float], ContrastEvaluation]:
         return ContrastEvaluation(
             contrast="1_vs_0",
             eceth=eceth,
-            eceth_standard_error=1.0,
-            eceth_pvalue=0.5,
-            eceth_tolerance=0.01,
             rate_autoc=rate_autoc,
             rate_autoc_standard_error=1.0,
             rate_autoc_pvalue=0.5,

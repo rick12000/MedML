@@ -20,10 +20,8 @@ from causal_pipeline.estimation.evaluation import (
     RATE_WEIGHTING_AUTOC,
     RATE_WEIGHTING_QINI,
     CATEEvaluator,
-    absolute_eceth_tolerance,
     calibration_bin_rows,
     compute_eceth,
-    eceth_hypothesis_test,
     integrate_toc,
     ranking_curve,
     rate_hypothesis_test,
@@ -94,22 +92,13 @@ def test_correct_cate_is_calibrated_against_the_true_effect(
     gaps = [abs(row["mean_predicted_cate"] - row["mean_robust_proxy"]) for row in rows]
     assert abs(float(np.mean(proxy)) - float(np.mean(truth))) < PROXY_MEAN_TOLERANCE
     assert max(gaps) < CALIBRATION_GAP_TOLERANCE
-    assert abs(compute_eceth(tau_hat=predicted, gamma=proxy, n_bins=CALIBRATION_BINS)) < ECETH_TOLERANCE
-    eceth, eceth_se, eceth_p = eceth_hypothesis_test(
-        tau_hat=predicted,
-        gamma=proxy,
-        n_bins=CALIBRATION_BINS,
-        tolerance=ECETH_TOLERANCE,
-        bootstrap_samples=30,
-        random_state=0,
-    )
+    eceth = compute_eceth(tau_hat=predicted, gamma=proxy, n_bins=CALIBRATION_BINS)
+    assert abs(eceth) < ECETH_TOLERANCE
     calibration = CalibrationSeries(
         estimator_id="t_learner_heterogeneous_recovery",
         predicted=np.array([row["mean_predicted_cate"] for row in rows], dtype=float),
         observed=np.array([row["mean_robust_proxy"] for row in rows], dtype=float),
         eceth=eceth,
-        eceth_standard_error=eceth_se,
-        eceth_p_value=eceth_p,
     )
     fraction, value = ranking_curve(tau_hat=predicted, gamma=proxy)
     ranking = ranking_from_curve("t_learner_heterogeneous_recovery", fraction, value)
@@ -239,41 +228,6 @@ def test_eceth_does_not_depend_on_the_order_of_tied_rows() -> None:
     assert original == pytest.approx(reordered)
 
 
-def test_eceth_pvalue_does_not_call_a_biased_cate_calibrated() -> None:
-    predicted = np.linspace(-1.0, 1.0, 50)
-    proxy = np.zeros(50)
-    estimate, _standard_error, p_value = eceth_hypothesis_test(
-        tau_hat=predicted,
-        gamma=proxy,
-        n_bins=5,
-        tolerance=1e-4,
-        bootstrap_samples=20,
-        random_state=0,
-    )
-    assert estimate > 1e-4
-    assert p_value > 0.5
-
-
-def test_eceth_tolerance_follows_the_prediction_scale() -> None:
-    predicted = np.array([0.0, 2.0])
-    gamma = np.array([10.0, 12.0])
-    assert absolute_eceth_tolerance(
-        tau_hat=predicted,
-        gamma=gamma,
-        tolerance_fraction=0.01,
-    ) == pytest.approx(0.02)
-
-
-def test_eceth_tolerance_uses_score_variance_for_a_constant_prediction() -> None:
-    predicted = np.array([1.0, 1.0])
-    gamma = np.array([0.0, 2.0])
-    assert absolute_eceth_tolerance(
-        tau_hat=predicted,
-        gamma=gamma,
-        tolerance_fraction=0.01,
-    ) == pytest.approx(0.02)
-
-
 def test_ranking_curves_span_the_prioritized_fraction() -> None:
     score = np.linspace(-1.0, 1.0, 40)
     effect = np.linspace(-0.2, 0.5, 40)
@@ -301,7 +255,6 @@ def test_evaluate_cate_models_writes_pipeline_style_artifacts(
         dr_crossfit_folds=3,
         calibration_bins=5,
         rate_bootstrap_samples=8,
-        eceth_bootstrap_samples=8,
         random_state=0,
     )
     results = CATEEvaluator(evaluation=evaluation).evaluate_cate_models(
@@ -311,13 +264,7 @@ def test_evaluate_cate_models_writes_pipeline_style_artifacts(
         outcome_favorability=OutcomeFavorability.HIGHER_IS_BETTER,
     )
     assert results["t_learner"]
-    assert results["t_learner"][0].eceth_tolerance == pytest.approx(
-        absolute_eceth_tolerance(
-            tau_hat=predicted,
-            gamma=proxy,
-            tolerance_fraction=evaluation.eceth_tolerance,
-        )
-    )
+    assert np.isfinite(results["t_learner"][0].eceth)
     assert (test_output_dir / "cate" / "t_learner" / "1_vs_0" / "toc.csv").is_file()
     assert (test_output_dir / "cate" / "t_learner" / "1_vs_0" / "calibration.csv").is_file()
     assert (test_output_dir / "cate" / "comparison" / "1_vs_0" / "cate_evaluation.png").is_file()
@@ -329,8 +276,6 @@ def calibration_from_rows(estimator_id: str, rows: list[dict[str, float]]) -> Ca
         predicted=np.array([row["mean_predicted_cate"] for row in rows], dtype=float),
         observed=np.array([row["mean_robust_proxy"] for row in rows], dtype=float),
         eceth=float("nan"),
-        eceth_standard_error=float("nan"),
-        eceth_p_value=float("nan"),
     )
 
 

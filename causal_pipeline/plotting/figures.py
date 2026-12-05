@@ -787,11 +787,25 @@ EVALUATION_LEGEND_COLUMNS = 4
 EVALUATION_LEGEND_TOP_INCHES = 0.04
 EVALUATION_LEGEND_ROW_INCHES = 0.19
 EVALUATION_LEGEND_GAP_INCHES = 0.08
-EVALUATION_MARKER_SIZE = 2.4
 EVALUATION_BOTTOM_PAD_INCHES = 0.06
+# Chart titles sit this far above their axes, and their text rises about this far above its baseline.
+EVALUATION_TITLE_RISE_INCHES = 5.0 / 72.0
+EVALUATION_TITLE_ASCENT_INCHES = 0.09
 MUTED_TABLE_INK = "#4A4A4A"
-# Okabe-Ito without black and yellow, so every line stays visible on white.
-EVALUATION_COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")
+# Ten hues that stay apart from each other and stay visible on white. Each estimator keeps one
+# slot, and the study's estimators land in distinct slots, so up to six lines never share a colour.
+EVALUATION_COLORS = (
+    "#0072B2",  # blue
+    "#D55E00",  # vermillion
+    "#009E73",  # green
+    "#CC79A7",  # mauve
+    "#332288",  # indigo
+    "#E69F00",  # orange
+    "#882255",  # wine
+    "#44AA99",  # teal
+    "#999933",  # olive
+    "#A6761D",  # brown
+)
 CALIBRATION_TITLE = "Calibration"
 RANKING_TITLE = "Targeting Operator Curve (TOC)"
 CALIBRATION_X_LABEL = "Mean Predicted CATE"
@@ -818,17 +832,16 @@ def estimator_style(estimator_id: str) -> SeriesStyle:
 
     Known estimators take their position in ``ESTIMATOR_LABELS``. Unknown ones hash to a
     slot after that, so the mapping never depends on the order of the series passed in.
-    Lines stay solid so they never read as the dashed reference lines. Colour identifies the
-    estimator; the marker changes only once the palette wraps.
+    Lines stay solid, without markers, so they never read as the dashed reference lines.
+    Colour alone identifies the estimator.
     """
     if estimator_id in ESTIMATOR_ORDER:
         index = ESTIMATOR_ORDER.index(estimator_id)
     else:
         index = len(ESTIMATOR_ORDER) + zlib.crc32(estimator_id.encode("utf-8")) % 64
-    cycle, slot = divmod(index, len(EVALUATION_COLORS))
     return SeriesStyle(
-        color=EVALUATION_COLORS[slot],
-        marker=MARKERS[cycle % len(MARKERS)],
+        color=EVALUATION_COLORS[index % len(EVALUATION_COLORS)],
+        marker="none",
         linestyle="solid",
     )
 
@@ -864,8 +877,10 @@ def compose_evaluation_figure(
     summary_columns = summary_table_columns(SUMMARY_COLUMNS, rows)
     summary_width = summary_columns[-1][0] + summary_columns[-1][1]
     summary_height = summary_table_height(len(rows))
+    summary_top = summary_block_top(plot_top=plot_top, plot_bottom=plot_bottom, summary_height=summary_height)
+    summary_bottom = summary_top + summary_block_height(summary_height)
     width = summary_left + summary_width
-    height = max(plot_bottom + EVALUATION_TICK_BAND_INCHES, plot_top + summary_height) + EVALUATION_BOTTOM_PAD_INCHES
+    height = max(plot_bottom + EVALUATION_TICK_BAND_INCHES, summary_bottom) + EVALUATION_BOTTOM_PAD_INCHES
     figure = plt.figure(figsize=(width, height))
 
     # The legend centres over the two charts, not over the wider figure that now includes the table.
@@ -897,10 +912,10 @@ def compose_evaluation_figure(
     place_panel_letter(calibration_axis, PANEL_LETTERS[0])
     place_panel_letter(ranking_axis, PANEL_LETTERS[1])
 
-    # Same baseline as the chart titles, so the summary title reads as one row with them.
+    title_baseline = summary_top + EVALUATION_TITLE_ASCENT_INCHES
     figure.text(
         (summary_left + summary_width / 2) / width,
-        1.0 - (plot_top - 5.0 / 72.0) / height,
+        1.0 - title_baseline / height,
         SUMMARY_TITLE,
         ha="center",
         va="baseline",
@@ -908,9 +923,23 @@ def compose_evaluation_figure(
         fontweight="bold",
         color=INK,
     )
-    summary_table = add_inch_axes(figure, summary_left, plot_top, summary_width, summary_height)
+    summary_table_top = title_baseline + EVALUATION_TITLE_RISE_INCHES
+    summary_table = add_inch_axes(figure, summary_left, summary_table_top, summary_width, summary_height)
     draw_summary_table(summary_table, SUMMARY_COLUMNS, rows)
     return figure
+
+
+def summary_block_height(summary_height: float) -> float:
+    """Summary title (ascent, then the title-to-table gap) followed by the table."""
+    return EVALUATION_TITLE_ASCENT_INCHES + EVALUATION_TITLE_RISE_INCHES + summary_height
+
+
+def summary_block_top(plot_top: float, plot_bottom: float, summary_height: float) -> float:
+    """Top of the summary block, centred on the chart block from the top of the chart titles to the axes bottom."""
+    chart_top = plot_top - EVALUATION_TITLE_RISE_INCHES - EVALUATION_TITLE_ASCENT_INCHES
+    chart_height = plot_bottom - chart_top
+    free_space = chart_height - summary_block_height(summary_height)
+    return chart_top + max(0.0, free_space / 2)
 
 def add_inch_axes(figure: Figure, left: float, top: float, width: float, height: float) -> Axes:
     figure_width, figure_height = figure.get_size_inches()
@@ -945,11 +974,6 @@ def add_evaluation_legend(
                 color=style.color,
                 linestyle=style.linestyle,
                 linewidth=LINE_WIDTH,
-                marker=style.marker,
-                markersize=EVALUATION_MARKER_SIZE,
-                markerfacecolor=style.color,
-                markeredgecolor=style.color,
-                markeredgewidth=0.4,
             )
         )
     figure.legend(
@@ -1099,8 +1123,7 @@ def draw_calibration_axis(axis: Axes, series: Sequence[CalibrationSeries]) -> No
             y_values=item.observed[order],
             style=style,
             label="",
-            marker=style.marker,
-            marker_size=EVALUATION_MARKER_SIZE,
+            marker="none",
         )
         coordinates.extend([item.predicted, item.observed])
     lower, upper = padded_limits(np.concatenate(coordinates), include_zero=False)
